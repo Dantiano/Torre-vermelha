@@ -1,0 +1,950 @@
+import { useCallback, useEffect, useRef, useState } from 'react';
+import { Crosshair, Gamepad2, Pause, Play, RotateCcw, Settings, Volume2, VolumeX } from 'lucide-react';
+import { MotorTorreVermelha, SnapshotHUD } from './torre/main';
+import { CONFIG, formatarTempo, obterArsenalAtivo } from './torre/regras';
+import {
+  CONFIG_PADRAO,
+  CORES_RETICULO_HEX,
+  ConfiguracoesJogo,
+  PresetGrafico,
+} from './torre/configuracoes';
+
+const ARSENAL_ETAPA_1 = obterArsenalAtivo();
+import type { GerenciadorControles } from './torre/controles';
+import { ControlesToque } from './components/ControlesToque';
+import { PainelConfiguracoes } from './components/PainelConfiguracoes';
+
+const HUD_INICIAL: SnapshotHUD = {
+  estado: 'title',
+  vida: CONFIG.vidaMaxima,
+  abates: 0,
+  abatesMeta: CONFIG.abatesVitoria,
+  abatesEmMovimento: 0,
+  inimigosAtivos: 0,
+  calorPercentual: 0,
+  calorMaximoPercentual: 0,
+  calorNiveis: 0,
+  calorProgressoDecaimento: 0,
+  calorFlashSubida: 0,
+  calorFlashQueda: 0,
+  danoAtual: CONFIG.danoBasePistola,
+  danoRecebidoTotal: 0,
+  emMovimento: false,
+  deslizando: false,
+  recargaDeslizeFracao: 0,
+  flashDano: 0,
+  ultimoAnguloDanoDeg: null,
+  acertoFlash: 0,
+  abateFlash: 0,
+  criticoCalorFlash: 0,
+  ultimoEventoCalor: '',
+  tempoPartida: 0,
+  fps: 60,
+  miraAssistida: true,
+  mirandoAds: false,
+  lunetaAtiva: false,
+  armaId: 'ar04',
+  armaCodigo: 'AR-04',
+  armaNome: 'Sentinela',
+  armaCategoria: 'Rifle',
+  armaProjeteis: 1,
+  alvoNaMira: 'nenhum',
+  alvoNaMiraNome: '',
+  sensibilidadeMira: 1.0,
+  mutado: false,
+  avisoInimigoProximo: false,
+  config: CONFIG_PADRAO,
+};
+
+function detectarDispositivoToqueOuCompacto(): boolean {
+  if (typeof window === 'undefined') return false;
+  const temToque = window.matchMedia?.('(pointer: coarse)').matches || 'ontouchstart' in window;
+  const compacto = window.innerWidth <= 960 || window.innerHeight <= 540;
+  return temToque || compacto;
+}
+
+export default function App() {
+  const mountRef = useRef<HTMLDivElement | null>(null);
+  const motorRef = useRef<MotorTorreVermelha | null>(null);
+  const controlesRef = useRef<GerenciadorControles | null>(null);
+
+  const [hud, setHud] = useState<SnapshotHUD>(HUD_INICIAL);
+  const [vidaGhost, setVidaGhost] = useState<number>(CONFIG.vidaMaxima);
+  const [configAberto, setConfigAberto] = useState<boolean>(false);
+  const [viewportCompacto, setViewportCompacto] = useState<boolean>(() => detectarDispositivoToqueOuCompacto());
+  const mostrarToque =
+    hud.config.controlesToqueAuto === 'sempre'
+      ? true
+      : hud.config.controlesToqueAuto === 'oculto'
+        ? false
+        : viewportCompacto;
+
+  useEffect(() => {
+    const container = mountRef.current;
+    if (!container) return;
+
+    const motor = new MotorTorreVermelha(container, (snap) => {
+      setHud(snap);
+    });
+    motorRef.current = motor;
+    controlesRef.current = motor.controles;
+
+    const params = new URLSearchParams(window.location.search);
+    if (params.get('autostart') === '1') {
+      motor.iniciarPartida(false, false);
+    }
+
+    const onResize = () => {
+      setViewportCompacto(detectarDispositivoToqueOuCompacto());
+    };
+    window.addEventListener('resize', onResize);
+
+    return () => {
+      window.removeEventListener('resize', onResize);
+      motor.descartar();
+      motorRef.current = null;
+      controlesRef.current = null;
+    };
+  }, []);
+
+  // Barra fantasma de dano (delayed trailing rally bar)
+  useEffect(() => {
+    if (hud.vida >= vidaGhost) {
+      setVidaGhost(hud.vida);
+      return;
+    }
+    const id = window.setTimeout(() => {
+      setVidaGhost((prev) => Math.max(hud.vida, prev - 6));
+    }, 110);
+    return () => window.clearTimeout(id);
+  }, [hud.vida, vidaGhost]);
+
+  const iniciar = useCallback((e?: React.MouseEvent<HTMLButtonElement>) => {
+    e?.currentTarget.blur();
+    setConfigAberto(false);
+    motorRef.current?.iniciarPartida(!mostrarToque);
+  }, [mostrarToque]);
+
+  const abrirConfiguracoes = useCallback((e?: React.MouseEvent<HTMLButtonElement>) => {
+    e?.currentTarget.blur();
+    if (hud.estado === 'playing') {
+      motorRef.current?.pausar();
+    }
+    setConfigAberto(true);
+  }, [hud.estado]);
+
+  const atualizarConfig = useCallback(<K extends keyof ConfiguracoesJogo>(chave: K, valor: ConfiguracoesJogo[K]) => {
+    motorRef.current?.atualizarConfiguracao(chave, valor);
+  }, []);
+
+  const aplicarPresetGrafico = useCallback((preset: Exclude<PresetGrafico, 'personalizado'>) => {
+    motorRef.current?.definirPresetGrafico(preset);
+  }, []);
+
+  const restaurarConfig = useCallback(() => {
+    motorRef.current?.restaurarConfiguracoesPadrao();
+  }, []);
+
+  // Enter / Space inicia da tela título (exceto quando Configurações está aberto)
+  useEffect(() => {
+    if (hud.estado !== 'title' || configAberto) return;
+    const onKey = (e: KeyboardEvent) => {
+      if (e.code === 'Enter' || e.code === 'Space') {
+        e.preventDefault();
+        motorRef.current?.iniciarPartida(!mostrarToque);
+      }
+    };
+    window.addEventListener('keydown', onKey);
+    return () => window.removeEventListener('keydown', onKey);
+  }, [hud.estado, mostrarToque, configAberto]);
+
+  // Escape fecha Configurações antes de afetar pausa/jogo
+  useEffect(() => {
+    if (!configAberto) return;
+    const onKey = (e: KeyboardEvent) => {
+      if (e.code === 'Escape') {
+        e.stopPropagation();
+        e.preventDefault();
+        setConfigAberto(false);
+      }
+    };
+    window.addEventListener('keydown', onKey, true);
+    return () => window.removeEventListener('keydown', onKey, true);
+  }, [configAberto]);
+
+  const calorAtivo = hud.calorPercentual > 0;
+  const vidaCritica = hud.vida <= 20;
+  const corReticuloBase = CORES_RETICULO_HEX[hud.config.corReticulo];
+
+  return (
+    <div className="relative h-full w-full overflow-hidden bg-[#0b0708]">
+      {/* Canvas Three.js isolado de re-renders React */}
+      <div ref={mountRef} className="fixed inset-0 h-full w-full" />
+
+      {/* Vinheta de dano recebido / vida crítica */}
+      <div
+        className="damage-flash-overlay fixed inset-0 z-10"
+        style={{
+          opacity: Math.max(hud.flashDano * 0.85, vidaCritica && hud.estado === 'playing' ? 0.34 : 0),
+          background:
+            'radial-gradient(circle at center, transparent 36%, rgba(220, 22, 18, 0.82) 100%)',
+        }}
+      />
+
+      {/* Pulso periférico âmbar-dourado ao executar abate crítico com Calor */}
+      <div
+        className="damage-flash-overlay fixed inset-0 z-10"
+        style={{
+          opacity: hud.estado === 'playing' ? hud.criticoCalorFlash * 0.52 : 0,
+          background:
+            'radial-gradient(circle at center, transparent 48%, rgba(255, 178, 36, 0.58) 100%)',
+        }}
+      />
+
+      {/* Aviso periférico sutil quando inimigo está telegrafando ataque corpo a corpo */}
+      {hud.estado === 'playing' && hud.avisoInimigoProximo && (
+        <div
+          className="pointer-events-none fixed inset-0 z-10 border-2 border-amber-400/55"
+          aria-hidden="true"
+        />
+      )}
+
+      {/* TELA TÍTULO */}
+      {hud.estado === 'title' && (
+        <div
+          className="pointer-events-none fixed inset-0 z-30 flex flex-col justify-between p-6 sm:p-10"
+          style={{
+            background:
+              'linear-gradient(95deg, rgba(8, 3, 4, 0.78) 0%, rgba(8, 3, 4, 0.32) 42%, rgba(8, 3, 4, 0.08) 100%)',
+          }}
+        >
+          <div className="flex items-start justify-between">
+            <div className="font-mono text-[11px] font-bold tracking-[0.26em] text-red-300/80 uppercase hud-text-shadow">
+              EDIFÍCIO MERIDIANO · SETOR B1
+            </div>
+          </div>
+
+          <div className="flex max-w-xl flex-col items-start gap-5">
+            {/* Emblema SVG customizado Torre Vermelha */}
+            <svg
+              viewBox="0 0 460 112"
+              className="w-[300px] drop-shadow-[0_10px_28px_rgba(0,0,0,0.9)] sm:w-[440px]"
+              role="img"
+              aria-label="Torre Vermelha"
+            >
+              <g>
+                <polygon points="0,12 22,0 32,0 32,96 0,108" fill="#dc2626" />
+                <polygon points="10,20 24,12 24,84 10,92" fill="#1b090b" />
+                <rect x="14" y="28" width="6" height="10" fill="#ff5b4f" />
+                <rect x="14" y="46" width="6" height="10" fill="#ff5b4f" />
+                <rect x="14" y="64" width="6" height="10" fill="#ff5b4f" />
+              </g>
+              <text
+                x="48"
+                y="50"
+                fill="#f8efec"
+                fontFamily="Chakra Petch, sans-serif"
+                fontSize="50"
+                fontWeight="700"
+                letterSpacing="5"
+              >
+                TORRE
+              </text>
+              <text
+                x="48"
+                y="98"
+                fill="#ff4236"
+                fontFamily="Chakra Petch, sans-serif"
+                fontSize="44"
+                fontWeight="700"
+                letterSpacing="4"
+              >
+                VERMELHA
+              </text>
+              <line x1="48" y1="60" x2="365" y2="60" stroke="#dc2626" strokeWidth="2.5" strokeOpacity="0.85" />
+            </svg>
+
+            <div className="flex flex-wrap items-center gap-3">
+              <button
+                type="button"
+                data-start="true"
+                onClick={iniciar}
+                className="industrial-clip-sm pointer-events-auto flex items-center gap-3 border border-red-400 bg-red-600 px-8 py-3.5 font-display text-lg font-bold tracking-[0.22em] text-white uppercase shadow-[0_10px_30px_rgba(220,38,38,0.4)] transition-colors hover:bg-red-500 active:bg-red-700"
+              >
+                <Play className="h-5 w-5 fill-current" />
+                <span>Iniciar</span>
+              </button>
+              <button
+                type="button"
+                onClick={abrirConfiguracoes}
+                aria-label="Abrir configurações"
+                className="industrial-clip-sm pointer-events-auto flex items-center gap-2.5 border border-red-500/50 bg-[#12090b]/88 px-5 py-3.5 font-display text-sm font-bold tracking-[0.18em] text-stone-100 uppercase transition-colors hover:border-amber-300/80 hover:text-amber-200"
+              >
+                <Settings className="h-4 w-4" />
+                <span>Configurações</span>
+              </button>
+            </div>
+          </div>
+
+          <div className="flex flex-wrap items-center justify-between gap-2 font-mono text-[11px] tracking-wider text-stone-300/85 uppercase hud-text-shadow">
+            <span>WASD Mover · 1-2/Scroll Trocar Arma · Botão Dir./V Mira · Clique/F Atirar · Shift/Espaço Deslizar</span>
+            <span className="text-red-300/80">Andar 01 · Sentinela &amp; Pesado · AR-04 &amp; SG-12</span>
+          </div>
+        </div>
+      )}
+
+      {/* HUD ATIVO (<= 3 grupos nas bordas, centro >= 85% livre) */}
+      {hud.estado === 'playing' && (
+        <div className="pointer-events-none fixed inset-0 z-20">
+          {/* Luneta telescópica SR-20 "Alvorecer" em ADS (atrás dos clusters do HUD) */}
+          {hud.lunetaAtiva && (
+            <div
+              className="pointer-events-none fixed inset-0 z-0 flex items-center justify-center"
+              data-testid="sniper-scope"
+              style={{
+                background:
+                  'radial-gradient(circle at center, transparent 29%, rgba(6, 3, 4, 0.94) 31%, rgba(6, 3, 4, 0.96) 100%)',
+              }}
+              aria-hidden="true"
+            >
+              <svg viewBox="0 0 400 400" className="h-[72vmin] w-[72vmin]">
+                <circle cx="200" cy="200" r="190" fill="none" stroke="#dc2626" strokeWidth="2.4" strokeOpacity="0.82" />
+                <circle cx="200" cy="200" r="184" fill="none" stroke="#f5f5f4" strokeWidth="0.9" strokeOpacity="0.28" />
+                <line x1="12" y1="200" x2="178" y2="200" stroke="#f8efec" strokeWidth="1.2" strokeOpacity="0.72" />
+                <line x1="222" y1="200" x2="388" y2="200" stroke="#f8efec" strokeWidth="1.2" strokeOpacity="0.72" />
+                <line x1="200" y1="12" x2="200" y2="178" stroke="#f8efec" strokeWidth="1.2" strokeOpacity="0.72" />
+                <line x1="200" y1="222" x2="200" y2="388" stroke="#f8efec" strokeWidth="1.2" strokeOpacity="0.72" />
+                <line x1="130" y1="194" x2="130" y2="206" stroke="#f87171" strokeWidth="1.1" />
+                <line x1="160" y1="196" x2="160" y2="204" stroke="#f8efec" strokeWidth="1" />
+                <line x1="240" y1="196" x2="240" y2="204" stroke="#f8efec" strokeWidth="1" />
+                <line x1="270" y1="194" x2="270" y2="206" stroke="#f87171" strokeWidth="1.1" />
+                <line x1="195" y1="236" x2="205" y2="236" stroke="#f87171" strokeWidth="1.1" />
+                <line x1="193" y1="268" x2="207" y2="268" stroke="#f87171" strokeWidth="1.1" />
+                <circle
+                  cx="200"
+                  cy="200"
+                  r="3.2"
+                  fill={hud.alvoNaMira === 'travado' ? '#fbbf24' : '#ff3b30'}
+                />
+              </svg>
+            </div>
+          )}
+
+          {/* Cluster superior esquerdo: VIDA + ABATES */}
+          <div className="absolute top-3 left-3 z-10 flex flex-col gap-2 sm:top-4 sm:left-5">
+            <div
+              className={`industrial-clip-sm relative border px-3 py-2 transition-colors sm:min-w-[184px] ${
+                hud.flashDano > 0.15
+                  ? 'border-red-300 bg-[#3a090b]/92'
+                  : 'border-red-500/40 bg-[#12090b]/85'
+              }`}
+              style={{
+                transform: hud.flashDano > 0.08 ? `translateX(${Math.round(hud.flashDano * 4)}px)` : undefined,
+              }}
+            >
+              <div className="flex items-baseline justify-between gap-3">
+                <span className="font-mono text-[10px] font-bold tracking-[0.2em] text-red-300/85 uppercase">
+                  Vida
+                </span>
+                <span
+                  data-testid="hud-hp"
+                  className={`font-mono text-2xl leading-none font-bold tabular-nums sm:text-3xl ${
+                    hud.flashDano > 0.25
+                      ? 'text-white'
+                      : vidaCritica
+                        ? 'text-red-400'
+                        : 'text-stone-100'
+                  }`}
+                >
+                  {hud.vida}
+                </span>
+              </div>
+              <div className="relative mt-1.5 h-2 w-full overflow-hidden bg-black/70">
+                <div
+                  className="absolute inset-y-0 left-0 bg-amber-300/80 transition-[width] duration-150"
+                  style={{ width: `${Math.max(0, Math.min(100, (vidaGhost / CONFIG.vidaMaxima) * 100))}%` }}
+                />
+                <div
+                  className="absolute inset-y-0 left-0 bg-red-500 transition-[width] duration-75"
+                  style={{ width: `${Math.max(0, Math.min(100, (hud.vida / CONFIG.vidaMaxima) * 100))}%` }}
+                />
+              </div>
+
+              {hud.config.mostrarDanoFlutuante && hud.flashDano > 0.1 && (
+                <div
+                  className="pointer-events-none absolute -right-12 top-1/2 -translate-y-1/2 font-mono text-sm font-bold text-red-300 tabular-nums hud-text-shadow"
+                  style={{
+                    opacity: Math.min(1, hud.flashDano * 1.4),
+                    transform: `translateY(${Math.round((hud.flashDano - 1) * 14)}px)`,
+                  }}
+                >
+                  -{CONFIG.danoInimigo}
+                </div>
+              )}
+            </div>
+
+            <div className="flex items-baseline gap-2 pl-1 hud-text-shadow">
+              <span className="font-mono text-[10px] font-bold tracking-[0.2em] text-stone-300/80 uppercase">
+                Abates
+              </span>
+              <span data-testid="hud-kills" className="font-mono text-xl font-bold text-stone-100 tabular-nums">
+                {hud.abates}/{hud.abatesMeta}
+              </span>
+            </div>
+          </div>
+
+          {/* Cluster superior central: CALOR (sistema de recompensa por movimento) */}
+          <div className="absolute top-3 left-1/2 z-10 flex -translate-x-1/2 flex-col items-center gap-1.5 sm:top-4">
+            <div
+              className={`industrial-clip-sm border px-3 py-1.5 transition-colors ${
+                hud.criticoCalorFlash > 0.15
+                  ? 'border-amber-200 bg-[#3a1f0a]/92'
+                  : calorAtivo
+                    ? 'border-amber-400/70 bg-[#1e0c0a]/88'
+                    : 'border-red-500/30 bg-[#12090b]/78'
+              }`}
+              style={{
+                transform: hud.criticoCalorFlash > 0.08 ? `scale(${1 + hud.criticoCalorFlash * 0.08})` : undefined,
+              }}
+            >
+              <div className="flex items-center justify-between gap-3">
+                <span className="font-mono text-[10px] font-bold tracking-[0.22em] text-amber-300/90 uppercase">
+                  Calor
+                </span>
+                <span
+                  data-testid="hud-heat"
+                  className={`font-mono text-base leading-none font-bold tabular-nums ${
+                    hud.criticoCalorFlash > 0.2
+                      ? 'text-amber-100'
+                      : calorAtivo
+                        ? 'text-amber-300'
+                        : 'text-stone-300'
+                  }`}
+                >
+                  +{hud.calorPercentual}%
+                </span>
+                <span
+                  className={`font-mono text-[10px] tabular-nums ${
+                    hud.criticoCalorFlash > 0.15 ? 'font-bold text-amber-200' : 'text-stone-400'
+                  }`}
+                >
+                  {hud.armaProjeteis > 1
+                    ? `${hud.armaProjeteis}×${Math.round(hud.danoAtual / hud.armaProjeteis)} (${hud.danoAtual})`
+                    : `${hud.danoAtual} DANO`}
+                </span>
+              </div>
+              <div className="mt-1 flex gap-1">
+                {[0, 1, 2, 3, 4].map((idx) => (
+                  <div
+                    key={idx}
+                    className={`h-1.5 w-6 transition-colors ${
+                      idx < hud.calorNiveis
+                        ? hud.criticoCalorFlash > 0.2 || idx >= 4
+                          ? 'bg-amber-300'
+                          : 'bg-red-500'
+                        : 'bg-white/12'
+                    }`}
+                  />
+                ))}
+              </div>
+              {calorAtivo && (
+                <div className="mt-1 h-[3px] w-full overflow-hidden bg-black/70">
+                  <div
+                    className="h-full bg-red-400/85"
+                    style={{
+                      width: `${Math.max(0, Math.round((1 - hud.calorProgressoDecaimento) * 100))}%`,
+                    }}
+                  />
+                </div>
+              )}
+            </div>
+
+            {hud.criticoCalorFlash > 0.1 && hud.ultimoEventoCalor && (
+              <div
+                data-testid="hud-crit-callout"
+                className="industrial-clip-sm border border-amber-300/80 bg-[#2b1407]/90 px-2.5 py-0.5 font-mono text-[10px] font-bold tracking-[0.18em] text-amber-200 uppercase"
+                style={{
+                  opacity: Math.min(1, hud.criticoCalorFlash * 1.45),
+                  transform: `translateY(${Math.round((1 - hud.criticoCalorFlash) * -6)}px)`,
+                }}
+              >
+                {hud.ultimoEventoCalor}
+              </div>
+            )}
+          </div>
+
+          {/* Cluster superior direito: FPS + Botões utilitários */}
+          <div className="pointer-events-auto absolute top-3 right-3 z-10 flex items-center gap-1.5 sm:top-4 sm:right-5">
+            {hud.config.mostrarFps && (
+              <div
+                data-testid="hud-fps"
+                className="mr-1 font-mono text-xs font-bold tracking-wider text-stone-200/90 tabular-nums hud-text-shadow"
+              >
+                {hud.fps} FPS
+              </div>
+            )}
+
+            <button
+              type="button"
+              tabIndex={-1}
+              aria-label={hud.miraAssistida ? 'Desativar mira assistida' : 'Ativar mira assistida'}
+              title={hud.miraAssistida ? 'Mira assistida: LIGADA [K]' : 'Mira assistida: DESLIGADA [K]'}
+              onClick={(e) => {
+                e.currentTarget.blur();
+                motorRef.current?.alternarMiraAssistida();
+              }}
+              className={`flex h-9 w-9 items-center justify-center border ${
+                hud.miraAssistida
+                  ? 'border-amber-400/75 bg-amber-500/20 text-amber-200'
+                  : 'border-red-500/35 bg-[#12090b]/85 text-stone-400'
+              }`}
+            >
+              <Crosshair className="h-4 w-4" />
+            </button>
+
+            <button
+              type="button"
+              tabIndex={-1}
+              aria-label={mostrarToque ? 'Ocultar controles de toque' : 'Mostrar controles de toque'}
+              title="Controles de toque"
+              onClick={(e) => {
+                e.currentTarget.blur();
+                atualizarConfig('controlesToqueAuto', mostrarToque ? 'oculto' : 'sempre');
+              }}
+              className={`flex h-9 w-9 items-center justify-center border ${
+                mostrarToque
+                  ? 'border-red-400/75 bg-red-600/25 text-red-100'
+                  : 'border-red-500/35 bg-[#12090b]/85 text-stone-300'
+              }`}
+            >
+              <Gamepad2 className="h-4 w-4" />
+            </button>
+
+            <button
+              type="button"
+              tabIndex={-1}
+              aria-label={hud.mutado ? 'Ativar som' : 'Silenciar som'}
+              title="Som [M]"
+              onClick={(e) => {
+                e.currentTarget.blur();
+                motorRef.current?.alternarMudo();
+              }}
+              className="flex h-9 w-9 items-center justify-center border border-red-500/35 bg-[#12090b]/85 text-stone-200 hover:border-red-400"
+            >
+              {hud.mutado ? <VolumeX className="h-4 w-4" /> : <Volume2 className="h-4 w-4" />}
+            </button>
+
+            <button
+              type="button"
+              tabIndex={-1}
+              aria-label="Abrir configurações"
+              title="Configurações"
+              onClick={abrirConfiguracoes}
+              className="flex h-9 w-9 items-center justify-center border border-red-500/35 bg-[#12090b]/85 text-stone-200 hover:border-amber-300"
+            >
+              <Settings className="h-4 w-4" />
+            </button>
+
+            <button
+              type="button"
+              tabIndex={-1}
+              aria-label="Reiniciar partida"
+              title="Reiniciar [R]"
+              onClick={(e) => {
+                e.currentTarget.blur();
+                motorRef.current?.iniciarPartida(!mostrarToque);
+              }}
+              className="flex h-9 w-9 items-center justify-center border border-red-500/35 bg-[#12090b]/85 text-stone-200 hover:border-red-400"
+            >
+              <RotateCcw className="h-4 w-4" />
+            </button>
+
+            <button
+              type="button"
+              tabIndex={-1}
+              aria-label="Pausar jogo"
+              title="Pausar [P]"
+              onClick={(e) => {
+                e.currentTarget.blur();
+                motorRef.current?.pausar();
+              }}
+              className="flex h-9 w-9 items-center justify-center border border-red-500/35 bg-[#12090b]/85 text-stone-200 hover:border-red-400"
+            >
+              <Pause className="h-4 w-4" />
+            </button>
+          </div>
+
+          {/* Retículo central dinâmico + indicador direcional de dano + burst crítico de Calor */}
+          {!hud.lunetaAtiva && (
+          <div className="pointer-events-none fixed top-1/2 left-1/2 -translate-x-1/2 -translate-y-1/2">
+            {/* Arco direcional mostrando de qual lado veio o dano */}
+            {hud.config.indicadorDanoDirecional && hud.flashDano > 0.08 && hud.ultimoAnguloDanoDeg !== null && (
+              <svg
+                viewBox="0 0 120 120"
+                className="pointer-events-none absolute top-1/2 left-1/2 h-28 w-28 -translate-x-1/2 -translate-y-1/2"
+                style={{
+                  opacity: Math.min(1, hud.flashDano * 1.3),
+                  transform: `translate(-50%, -50%) rotate(${Math.round(hud.ultimoAnguloDanoDeg)}deg)`,
+                }}
+                aria-hidden="true"
+              >
+                <path
+                  d="M 30 26 A 48 48 0 0 1 90 26"
+                  fill="none"
+                  stroke="#ff3b30"
+                  strokeWidth="5"
+                  strokeLinecap="round"
+                />
+                <polygon points="60,4 52,16 68,16" fill="#ff5a4f" />
+              </svg>
+            )}
+
+            {/* Pulso losango dourado em abate crítico com Calor */}
+            {hud.criticoCalorFlash > 0.12 && (
+              <svg
+                viewBox="0 0 80 80"
+                className="pointer-events-none absolute top-1/2 left-1/2 h-16 w-16"
+                style={{
+                  opacity: Math.min(1, hud.criticoCalorFlash * 1.15),
+                  transform: `translate(-50%, -50%) scale(${0.8 + (1 - hud.criticoCalorFlash) * 0.65})`,
+                }}
+                aria-hidden="true"
+              >
+                <polygon
+                  points="40,6 74,40 40,74 6,40"
+                  fill="none"
+                  stroke="#ffc83d"
+                  strokeWidth="2.5"
+                />
+              </svg>
+            )}
+
+            <svg
+              viewBox="0 0 40 40"
+              className="h-10 w-10"
+              data-testid="hud-crosshair"
+              data-reticle-style={hud.config.estiloReticulo}
+              data-reticle-color={hud.config.corReticulo}
+              style={{ transform: `scale(${hud.config.tamanhoReticulo})` }}
+              aria-hidden="true"
+            >
+              {hud.alvoNaMira !== 'nenhum' && (
+                <g
+                  stroke={hud.alvoNaMira === 'travado' ? '#fbbf24' : corReticuloBase}
+                  strokeWidth={hud.alvoNaMira === 'travado' ? '1.8' : '1.2'}
+                  strokeOpacity={hud.alvoNaMira === 'travado' ? '0.92' : '0.52'}
+                  fill="none"
+                >
+                  <path d="M 10 14 L 7 14 L 7 26 L 10 26" />
+                  <path d="M 30 14 L 33 14 L 33 26 L 30 26" />
+                </g>
+              )}
+              {hud.config.estiloReticulo === 'tatico' && (
+                <circle
+                  cx="20"
+                  cy="20"
+                  r={
+                    hud.deslizando
+                      ? '10'
+                      : hud.criticoCalorFlash > 0.2
+                        ? '9.5'
+                        : hud.mirandoAds
+                          ? '5.2'
+                          : '7'
+                  }
+                  fill="none"
+                  stroke={
+                    hud.criticoCalorFlash > 0.2
+                      ? '#ffc83d'
+                      : hud.acertoFlash > 0.2 || hud.alvoNaMira === 'travado'
+                        ? '#fbbf24'
+                        : corReticuloBase
+                  }
+                  strokeWidth={hud.criticoCalorFlash > 0.2 || hud.alvoNaMira === 'travado' ? '2' : '1.5'}
+                  strokeOpacity={hud.mirandoAds ? '0.78' : '0.88'}
+                />
+              )}
+              {hud.config.estiloReticulo !== 'ponto' && (
+                <>
+                  <line
+                    x1="20"
+                    y1={hud.mirandoAds ? '8.5' : '6'}
+                    x2="20"
+                    y2={hud.mirandoAds ? '13.5' : '12'}
+                    stroke={
+                      hud.alvoNaMira === 'travado'
+                        ? '#fbbf24'
+                        : hud.config.estiloReticulo === 'cruz'
+                          ? corReticuloBase
+                          : '#f8efec'
+                    }
+                    strokeWidth={hud.mirandoAds ? '1.3' : '1.6'}
+                  />
+                  <line
+                    x1="20"
+                    y1={hud.mirandoAds ? '26.5' : '28'}
+                    x2="20"
+                    y2={hud.mirandoAds ? '31.5' : '34'}
+                    stroke={
+                      hud.alvoNaMira === 'travado'
+                        ? '#fbbf24'
+                        : hud.config.estiloReticulo === 'cruz'
+                          ? corReticuloBase
+                          : '#f8efec'
+                    }
+                    strokeWidth={hud.mirandoAds ? '1.3' : '1.6'}
+                  />
+                  <line
+                    x1={hud.mirandoAds ? '8.5' : '6'}
+                    y1="20"
+                    x2={hud.mirandoAds ? '13.5' : '12'}
+                    y2="20"
+                    stroke={
+                      hud.alvoNaMira === 'travado'
+                        ? '#fbbf24'
+                        : hud.config.estiloReticulo === 'cruz'
+                          ? corReticuloBase
+                          : '#f8efec'
+                    }
+                    strokeWidth={hud.mirandoAds ? '1.3' : '1.6'}
+                  />
+                  <line
+                    x1={hud.mirandoAds ? '26.5' : '28'}
+                    y1="20"
+                    x2={hud.mirandoAds ? '31.5' : '34'}
+                    y2="20"
+                    stroke={
+                      hud.alvoNaMira === 'travado'
+                        ? '#fbbf24'
+                        : hud.config.estiloReticulo === 'cruz'
+                          ? corReticuloBase
+                          : '#f8efec'
+                    }
+                    strokeWidth={hud.mirandoAds ? '1.3' : '1.6'}
+                  />
+                </>
+              )}
+              <circle
+                cx="20"
+                cy="20"
+                r={hud.config.estiloReticulo === 'ponto' ? '2.4' : hud.mirandoAds ? '1.35' : '1.6'}
+                fill={
+                  hud.criticoCalorFlash > 0.2 || hud.alvoNaMira === 'travado'
+                    ? '#ffc83d'
+                    : corReticuloBase
+                }
+              />
+              {hud.acertoFlash > 0.15 && (
+                <g stroke={hud.abateFlash > 0.2 ? (hud.criticoCalorFlash > 0.2 ? '#ffc83d' : '#ff3b30') : '#fcd34d'} strokeWidth="2.4">
+                  <line x1="11" y1="11" x2="16" y2="16" />
+                  <line x1="29" y1="11" x2="24" y2="16" />
+                  <line x1="11" y1="29" x2="16" y2="24" />
+                  <line x1="29" y1="29" x2="24" y2="24" />
+                </g>
+              )}
+            </svg>
+
+            {hud.alvoNaMira !== 'nenhum' && hud.alvoNaMiraNome && (
+              <div
+                data-testid="hud-target-name"
+                className={`mt-1 text-center font-mono text-[9px] font-bold tracking-[0.2em] uppercase hud-text-shadow ${
+                  hud.alvoNaMira === 'travado' ? 'text-amber-300' : 'text-red-300/80'
+                }`}
+              >
+                {hud.alvoNaMiraNome}
+              </div>
+            )}
+          </div>
+          )}
+
+          {/* Barra compacta do Arsenal (desktop; no mobile usa botão rápido ARMA) */}
+          {!mostrarToque && (
+            <div
+              data-testid="hud-weapon-bar"
+              className="pointer-events-auto absolute right-5 bottom-4 z-10 flex flex-col items-end gap-1.5"
+            >
+              <div className="industrial-clip-sm flex items-baseline gap-2 border border-red-500/30 bg-[#12090b]/84 px-2.5 py-0.5 hud-text-shadow">
+                <span className="font-mono text-[10px] font-bold tracking-[0.2em] text-red-300/90 uppercase">
+                  {hud.armaCategoria}
+                </span>
+                <span
+                  data-testid="hud-weapon-name"
+                  className="font-display text-lg font-bold tracking-[0.14em] text-stone-100 uppercase"
+                >
+                  {hud.armaCodigo} · {hud.armaNome}
+                </span>
+              </div>
+              <div className="flex gap-1">
+                {ARSENAL_ETAPA_1.map((arma) => {
+                  const ativa = arma.id === hud.armaId;
+                  return (
+                    <button
+                      key={arma.id}
+                      type="button"
+                      tabIndex={-1}
+                      aria-label={`Equipar ${arma.codigo} ${arma.nome}`}
+                      aria-pressed={ativa}
+                      onClick={(e) => {
+                        e.currentTarget.blur();
+                        motorRef.current?.selecionarArma(arma.id);
+                      }}
+                      className={`industrial-clip-sm border px-2.5 py-1 font-mono text-[10px] font-bold tracking-wider uppercase transition-colors ${
+                        ativa
+                          ? 'border-amber-300/90 bg-red-600/85 text-white'
+                          : 'border-red-500/35 bg-[#12090b]/82 text-stone-400 hover:border-red-400/70 hover:text-stone-100'
+                      }`}
+                    >
+                      {arma.tecla} {arma.codigo}
+                    </button>
+                  );
+                })}
+              </div>
+            </div>
+          )}
+
+          {/* Controles de toque horizontais (auto no celular / alternável no desktop) */}
+          {mostrarToque && (
+            <ControlesToque
+              controlesRef={controlesRef}
+              deslizando={hud.deslizando}
+              recargaDeslizeFracao={hud.recargaDeslizeFracao}
+              mirandoAds={hud.mirandoAds}
+              armaCodigo={hud.armaCodigo}
+              onTrocarArma={() => motorRef.current?.ciclarArma(1)}
+            />
+          )}
+        </div>
+      )}
+
+      {/* MODAL DE PAUSA */}
+      {hud.estado === 'paused' && !configAberto && (
+        <div className="fixed inset-0 z-40 flex items-center justify-center bg-black/72 p-4">
+          <div className="industrial-panel industrial-clip w-full max-w-sm p-6 text-center">
+            <h2 className="font-display text-3xl font-bold tracking-[0.18em] text-stone-100 uppercase">
+              Pausado
+            </h2>
+            <p className="mt-1 font-mono text-xs tracking-wider text-red-300/80 uppercase">
+              Edifício Meridiano · Setor B1
+            </p>
+
+            <div className="mt-5 flex flex-col gap-2.5">
+              <button
+                type="button"
+                onClick={(e) => {
+                  e.currentTarget.blur();
+                  motorRef.current?.retomar();
+                }}
+                className="industrial-clip-sm border border-red-400 bg-red-600 px-5 py-2.5 font-display text-base font-bold tracking-[0.18em] text-white uppercase hover:bg-red-500"
+              >
+                Retomar
+              </button>
+              <button
+                type="button"
+                onClick={() => setConfigAberto(true)}
+                className="industrial-clip-sm flex items-center justify-center gap-2 border border-amber-400/55 bg-stone-900/95 px-5 py-2.5 font-display text-sm font-bold tracking-[0.16em] text-amber-200 uppercase hover:border-amber-300"
+              >
+                <Settings className="h-4 w-4" />
+                <span>Configurações</span>
+              </button>
+              <button
+                type="button"
+                onClick={iniciar}
+                className="industrial-clip-sm border border-red-500/45 bg-stone-900 px-5 py-2.5 font-display text-sm font-bold tracking-[0.16em] text-stone-100 uppercase hover:border-red-400"
+              >
+                Reiniciar
+              </button>
+              <button
+                type="button"
+                onClick={(e) => {
+                  e.currentTarget.blur();
+                  motorRef.current?.voltarAoTitulo();
+                }}
+                className="px-5 py-2 font-mono text-xs tracking-widest text-stone-400 uppercase hover:text-stone-100"
+              >
+                Voltar ao Título
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
+
+      {/* PAINEL COMPLETO DE CONFIGURAÇÕES */}
+      {configAberto && (
+        <PainelConfiguracoes
+          config={hud.config}
+          emPartida={hud.estado === 'paused'}
+          onAtualizar={atualizarConfig}
+          onAplicarPreset={aplicarPresetGrafico}
+          onRestaurar={restaurarConfig}
+          onFechar={() => setConfigAberto(false)}
+        />
+      )}
+
+      {/* MODAL DE VITÓRIA / DERROTA */}
+      {(hud.estado === 'victory' || hud.estado === 'defeat') && (
+        <div className="fixed inset-0 z-40 flex items-center justify-center bg-black/78 p-4">
+          <div className="industrial-panel industrial-clip w-full max-w-md p-6 text-center sm:p-7">
+            <h2
+              className={`font-display text-4xl font-bold tracking-[0.18em] uppercase ${
+                hud.estado === 'victory' ? 'text-amber-300' : 'text-red-400'
+              }`}
+            >
+              {hud.estado === 'victory' ? 'Setor Limpo' : 'Queda'}
+            </h2>
+            <p className="mt-1 font-mono text-xs tracking-wider text-stone-300/80 uppercase">
+              {hud.estado === 'victory'
+                ? '10 alvos neutralizados — protótipo concluído'
+                : 'Vida chegou a zero no Edifício Meridiano'}
+            </p>
+
+            <div className="mt-6 grid grid-cols-3 gap-2.5">
+              <div className="border border-red-500/30 bg-black/45 p-3">
+                <div className="font-mono text-[10px] tracking-widest text-stone-400 uppercase">Abates</div>
+                <div className="mt-1 font-mono text-xl font-bold text-stone-100 tabular-nums">
+                  {hud.abates}/{hud.abatesMeta}
+                </div>
+              </div>
+              <div className="border border-red-500/30 bg-black/45 p-3">
+                <div className="font-mono text-[10px] tracking-widest text-stone-400 uppercase">Calor Máx.</div>
+                <div className="mt-1 font-mono text-xl font-bold text-amber-300 tabular-nums">
+                  +{hud.calorMaximoPercentual}%
+                </div>
+              </div>
+              <div className="border border-red-500/30 bg-black/45 p-3">
+                <div className="font-mono text-[10px] tracking-widest text-stone-400 uppercase">Tempo</div>
+                <div className="mt-1 font-mono text-xl font-bold text-stone-100 tabular-nums">
+                  {formatarTempo(hud.tempoPartida)}
+                </div>
+              </div>
+            </div>
+
+            <div className="mt-3 font-mono text-[11px] text-stone-400 tabular-nums">
+              Abates em movimento: {hud.abatesEmMovimento} · Dano recebido: {hud.danoRecebidoTotal}
+            </div>
+
+            <div className="mt-6 flex flex-col gap-2.5">
+              <button
+                type="button"
+                data-start="true"
+                onClick={iniciar}
+                className="industrial-clip-sm border border-red-400 bg-red-600 px-6 py-3 font-display text-base font-bold tracking-[0.2em] text-white uppercase hover:bg-red-500"
+              >
+                {hud.estado === 'victory' ? 'Jogar Novamente' : 'Reiniciar'}
+              </button>
+              <button
+                type="button"
+                onClick={(e) => {
+                  e.currentTarget.blur();
+                  motorRef.current?.voltarAoTitulo();
+                }}
+                className="px-5 py-2 font-mono text-xs tracking-widest text-stone-400 uppercase hover:text-stone-100"
+              >
+                Voltar ao Título
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
+    </div>
+  );
+}

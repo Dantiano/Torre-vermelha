@@ -1,0 +1,6 @@
+{
+  "name": "Torre Vermelha",
+  "description": "Protótipo FPS industrial em Three.js para Android e navegador com deslize, sistema de calor e mira assistida opcional.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}
