@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { Crosshair, Gamepad2, Pause, Play, RotateCcw, Settings, Volume2, VolumeX } from 'lucide-react';
 import { MotorTorreVermelha, SnapshotHUD } from './torre/main';
-import { CONFIG, formatarTempo, obterArsenalAtivo } from './torre/regras';
+import { CONFIG, formatarTempo, obterArsenalAtivo, obterConfigArma } from './torre/regras';
 import {
   CONFIG_PADRAO,
   CORES_RETICULO_HEX,
@@ -27,7 +27,7 @@ const HUD_INICIAL: SnapshotHUD = {
   calorProgressoDecaimento: 0,
   calorFlashSubida: 0,
   calorFlashQueda: 0,
-  danoAtual: CONFIG.danoBasePistola,
+  danoAtual: obterConfigArma('ar04').danoBase,
   danoRecebidoTotal: 0,
   emMovimento: false,
   deslizando: false,
@@ -158,8 +158,9 @@ export default function App() {
     return () => window.removeEventListener('keydown', onKey);
   }, [hud.estado, mostrarToque, configAberto]);
 
-  // Escape fecha Configurações antes de afetar pausa/jogo
+  // Escape fecha Configurações antes de afetar pausa/jogo e bloqueia atalhos de gameplay
   useEffect(() => {
+    motorRef.current?.definirPainelConfigAberto(configAberto);
     if (!configAberto) return;
     const onKey = (e: KeyboardEvent) => {
       if (e.code === 'Escape') {
@@ -185,7 +186,10 @@ export default function App() {
       <div
         className="damage-flash-overlay fixed inset-0 z-10"
         style={{
-          opacity: Math.max(hud.flashDano * 0.85, vidaCritica && hud.estado === 'playing' ? 0.34 : 0),
+          opacity:
+            hud.estado === 'playing'
+              ? Math.max(hud.flashDano * 0.85, vidaCritica ? 0.34 : 0)
+              : 0,
           background:
             'radial-gradient(circle at center, transparent 36%, rgba(220, 22, 18, 0.82) 100%)',
         }}

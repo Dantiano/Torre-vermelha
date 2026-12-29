@@ -596,6 +596,7 @@ export class GerenciadorInimigos {
     feixe.scale.set(1, 0.78, 1);
     feixe.position.set(0, -0.045, 1.25);
     feixe.visible = this.feixesLaserVisiveis;
+    feixe.userData.ignorarRaycast = true;
     r.add(feixe);
 
     r.scale.setScalar(s);
@@ -730,6 +731,7 @@ export class GerenciadorInimigos {
     const sombra = new THREE.Mesh(this.geos.sombra, this.matSombra);
     sombra.rotation.x = -Math.PI / 2;
     sombra.position.y = 0.018;
+    sombra.userData.ignorarRaycast = true;
     grupo.add(sombra);
 
     const corpoPivot = new THREE.Group();
@@ -877,11 +879,14 @@ export class GerenciadorInimigos {
     // Barra de vida compacta acima da antena sempre voltada para a câmera
     const barraGrupo = new THREE.Group();
     barraGrupo.position.set(0, isPesado ? 2.48 : 2.32, 0);
+    barraGrupo.userData.ignorarRaycast = true;
     const barraBg = new THREE.Mesh(this.geos.barraBg, this.matBarraBg);
+    barraBg.userData.ignorarRaycast = true;
     barraGrupo.add(barraBg);
 
     const barraVidaFill = new THREE.Mesh(this.geos.barraFill, this.matBarraFill);
     barraVidaFill.position.set(0, 0, 0.01);
+    barraVidaFill.userData.ignorarRaycast = true;
     barraGrupo.add(barraVidaFill);
     grupo.add(barraGrupo);
 

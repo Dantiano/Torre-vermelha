@@ -46,6 +46,7 @@ const _vUp = new THREE.Vector3(0, 1, 0);
 const _quat = new THREE.Quaternion();
 const _mat = new THREE.Matrix4();
 const _escala = new THREE.Vector3();
+const _corParticula = new THREE.Color();
 
 export interface AlvoRaycastInimigo {
   id: number;
@@ -120,7 +121,7 @@ export class ArmaPistola {
     this.viewModel.position.copy(this.modeloAtual.hipOffset);
     camera.add(this.viewModel);
 
-    const matParticula = new THREE.MeshBasicMaterial({ color: 0xff854d });
+    const matParticula = new THREE.MeshBasicMaterial({ color: 0xffffff });
     const matTracador = new THREE.MeshBasicMaterial({
       color: 0xff5a3c,
       transparent: true,
@@ -129,11 +130,12 @@ export class ArmaPistola {
     });
     this.materiais.push(matParticula, matTracador);
 
-    // Pool de partículas de faísca
+    // Pool de partículas de faísca com cor independente por instância
     const geoPart = new THREE.BoxGeometry(0.055, 0.055, 0.055);
     this.geometrias.push(geoPart);
     this.particulasInst = new THREE.InstancedMesh(geoPart, matParticula, MAX_PARTICULAS);
     this.particulasInst.frustumCulled = false;
+    _corParticula.setHex(0xff854d);
     for (let i = 0; i < MAX_PARTICULAS; i++) {
       this.particulas.push({
         ativa: false,
@@ -145,6 +147,10 @@ export class ArmaPistola {
       });
       _mat.makeScale(0, 0, 0);
       this.particulasInst.setMatrixAt(i, _mat);
+      this.particulasInst.setColorAt(i, _corParticula);
+    }
+    if (this.particulasInst.instanceColor) {
+      this.particulasInst.instanceColor.needsUpdate = true;
     }
     scene.add(this.particulasInst);
 
@@ -257,12 +263,10 @@ export class ArmaPistola {
 
   emitirFaiscas(ponto: THREE.Vector3, quantidade: number, corHex?: number): void {
     const qtdReal = Math.max(1, Math.round(quantidade * this.fatorParticulas));
-    const mat = this.particulasInst.material as THREE.MeshBasicMaterial;
-    if (corHex !== undefined) {
-      mat.color.setHex(corHex);
-    }
+    _corParticula.setHex(corHex ?? 0xff854d);
     for (let i = 0; i < qtdReal; i++) {
       const p = this.particulas[this.indiceParticula];
+      this.particulasInst.setColorAt(this.indiceParticula, _corParticula);
       this.indiceParticula = (this.indiceParticula + 1) % MAX_PARTICULAS;
       p.ativa = true;
       p.pos.copy(ponto);
@@ -272,6 +276,9 @@ export class ArmaPistola {
       p.vidaMax = 0.16 + Math.random() * 0.18;
       p.vida = p.vidaMax;
       p.escala = 0.65 + Math.random() * 0.85;
+    }
+    if (this.particulasInst.instanceColor) {
+      this.particulasInst.instanceColor.needsUpdate = true;
     }
   }
 
@@ -333,7 +340,8 @@ export class ArmaPistola {
       }
 
       this.raycaster.set(_vOrigem, _vDirTiro);
-      const hitsInimigos = this.raycaster.intersectObjects(alvosInimigos, true);
+      const hitsInimigosRaw = this.raycaster.intersectObjects(alvosInimigos, true);
+      const hitInimigoValido = hitsInimigosRaw.find((h) => !this.estaIgnoradoNoRaycast(h.object));
       const hitsParedes = this.raycaster.intersectObjects(paredes as THREE.Object3D[], false);
 
       let distParede: number = cfg.alcance;
@@ -342,9 +350,9 @@ export class ArmaPistola {
       }
 
       let idAcertado: number | null = null;
-      if (hitsInimigos.length > 0 && hitsInimigos[0].distance <= distParede) {
-        idAcertado = this.resolverInimigoId(hitsInimigos[0].object);
-        _vAlvo.copy(hitsInimigos[0].point);
+      if (hitInimigoValido && hitInimigoValido.distance <= distParede) {
+        idAcertado = this.resolverInimigoId(hitInimigoValido.object);
+        _vAlvo.copy(hitInimigoValido.point);
       } else if (miraAssistida && inimigos.length > 0 && p === 0) {
         // Magnetismo suave apenas no projétil central (evita 6 bagos auto-travando de longe)
         let melhorAng: number =
@@ -397,6 +405,15 @@ export class ArmaPistola {
     }
 
     return { atirou: true, acertos, pontoImpacto: _vAlvo };
+  }
+
+  private estaIgnoradoNoRaycast(obj: THREE.Object3D): boolean {
+    let cur: THREE.Object3D | null = obj;
+    while (cur) {
+      if (cur.userData.ignorarRaycast) return true;
+      cur = cur.parent;
+    }
+    return false;
   }
 
   private resolverInimigoId(obj: THREE.Object3D): number | null {
@@ -545,7 +562,12 @@ export class ArmaPistola {
     }
   }
 
-  resetar(): void {
+  resetar(idInicial?: IdArma): void {
+    if (idInicial) {
+      this.idAtual = idInicial;
+      this.modeloAtual = this.arsenal.modelos[idInicial];
+      this.configAtual = obterConfigArma(idInicial);
+    }
     this.recargaTiro = 0;
     this.recuo = 0;
     this.flashTimer = 0;

@@ -71,6 +71,7 @@ export class GerenciadorControles {
   private inverterY = false;
   private deadzoneGamepad = 0.16;
   private aceleracaoToque = 0.65;
+  private bloqueadoPorUi = false;
 
   private readonly sensibilidadeMouse = 0.0023;
   private readonly sensibilidadeArrasto = 0.0044;
@@ -107,6 +108,13 @@ export class GerenciadorControles {
     this.aceleracaoToque = Math.max(0, Math.min(1.0, opts.aceleracaoToque));
   }
 
+  definirBloqueadoPorUi(bloqueado: boolean): void {
+    this.bloqueadoPorUi = bloqueado;
+    if (bloqueado) {
+      this.limparEstados();
+    }
+  }
+
   definirSensibilidade(valor: number): void {
     const clamped = Math.max(0.4, Math.min(2.5, Math.round(valor * 20) / 20));
     this.sensibilidadeMult = clamped;
@@ -136,6 +144,7 @@ export class GerenciadorControles {
   };
 
   private readonly onKeyDown = (e: KeyboardEvent) => {
+    if (this.bloqueadoPorUi) return;
     const code = e.code;
     if (
       code === 'ArrowUp' ||
@@ -237,6 +246,7 @@ export class GerenciadorControles {
   };
 
   private readonly onWheel = (e: WheelEvent) => {
+    if (this.bloqueadoPorUi) return;
     if (Math.abs(e.deltaY) < 4) return;
     this.callbacks.onCiclarArma(e.deltaY > 0 ? 1 : -1);
   };

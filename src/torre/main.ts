@@ -127,6 +127,8 @@ export class MotorTorreVermelha {
   private estadoEnviado: EstadoJogo = 'title';
   private ultimoRenderFrameMs = 0;
   private config: ConfiguracoesJogo;
+  private ultimaEscalaAplicada = -1;
+  private ultimoUsarSombras = false;
 
   constructor(container: HTMLElement, onHUD: (snap: SnapshotHUD) => void) {
     this.container = container;
@@ -250,7 +252,7 @@ export class MotorTorreVermelha {
 
     this.jogador.resetar();
     this.calor.resetar();
-    this.arma.resetar();
+    this.arma.resetar('ar04');
     this.inimigos.limpar();
     this.controles.limparEstados();
 
@@ -276,7 +278,6 @@ export class MotorTorreVermelha {
     this.inimigos.spawnar(escolherArquetipoEtapa1(this.ordemSpawn++), this.jogador.pos, { x: 0.0, z: 1.9 });
     this.inimigos.spawnar(escolherArquetipoEtapa1(this.ordemSpawn++), this.jogador.pos, { x: 2.2, z: 3.3 });
     this.spawnTimer = CONFIG.tempoEntreSpawns;
-    this.arma.selecionarArma('ar04');
     this.arma.viewModel.visible = true;
 
     if (tentarPointerLock && !('ontouchstart' in window)) {
@@ -327,6 +328,10 @@ export class MotorTorreVermelha {
     this.atualizarConfiguracao('sensGeral', valor);
   }
 
+  definirPainelConfigAberto(aberto: boolean): void {
+    this.controles.definirBloqueadoPorUi(aberto);
+  }
+
   get configuracoes(): ConfiguracoesJogo {
     return this.config;
   }
@@ -366,15 +371,19 @@ export class MotorTorreVermelha {
     });
 
     this.renderer.toneMappingExposure = cfg.brilhoExposicao;
-    this.renderer.setPixelRatio(
-      calcularPixelRatioEfetivo(window.devicePixelRatio || 1, cfg.escalaResolucao, this.isSoftwareGl),
-    );
     const usarSombras = !this.isSoftwareGl && cfg.qualidadeSombras !== 'desligado';
-    this.renderer.shadowMap.enabled = usarSombras;
-    this.renderer.setSize(
-      Math.max(1, this.container.clientWidth),
-      Math.max(1, this.container.clientHeight),
-    );
+    if (this.ultimaEscalaAplicada !== cfg.escalaResolucao || this.ultimoUsarSombras !== usarSombras) {
+      this.ultimaEscalaAplicada = cfg.escalaResolucao;
+      this.ultimoUsarSombras = usarSombras;
+      this.renderer.setPixelRatio(
+        calcularPixelRatioEfetivo(window.devicePixelRatio || 1, cfg.escalaResolucao, this.isSoftwareGl),
+      );
+      this.renderer.shadowMap.enabled = usarSombras;
+      this.renderer.setSize(
+        Math.max(1, this.container.clientWidth),
+        Math.max(1, this.container.clientHeight),
+      );
+    }
 
     this.scene.environmentIntensity = cfg.reflexosAmbiente;
     if (this.scene.fog instanceof THREE.FogExp2) {
@@ -605,7 +614,7 @@ export class MotorTorreVermelha {
         this.camera,
         alvos,
         this.sala.colisoresRaycast,
-        this.miraAssistida,
+        this.miraAssistida && forcaAssist > 0,
         this.mirandoAds,
       );
       if (tiro.atirou) {
