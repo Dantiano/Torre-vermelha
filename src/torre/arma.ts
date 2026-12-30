@@ -57,6 +57,7 @@ export interface AlvoRaycastInimigo {
 export interface AcertoTiro {
   inimigoId: number;
   pontoImpacto: THREE.Vector3;
+  pontoFraco?: boolean;
 }
 
 export interface ResultadoTiro {
@@ -282,6 +283,10 @@ export class ArmaPistola {
     }
   }
 
+  emitirTracadorExterno(inicio: THREE.Vector3, fim: THREE.Vector3): void {
+    this.emitirTracador(inicio, fim);
+  }
+
   private emitirTracador(inicio: THREE.Vector3, fim: THREE.Vector3): void {
     const t = this.tracadores.find((x) => !x.ativo) ?? this.tracadores[0];
     t.ativo = true;
@@ -350,8 +355,10 @@ export class ArmaPistola {
       }
 
       let idAcertado: number | null = null;
+      let pontoFraco = false;
       if (hitInimigoValido && hitInimigoValido.distance <= distParede) {
         idAcertado = this.resolverInimigoId(hitInimigoValido.object);
+        pontoFraco = this.ehPontoFraco(hitInimigoValido.object);
         _vAlvo.copy(hitInimigoValido.point);
       } else if (miraAssistida && inimigos.length > 0 && p === 0) {
         // Magnetismo suave apenas no projétil central (evita 6 bagos auto-travando de longe)
@@ -394,13 +401,13 @@ export class ArmaPistola {
       }
 
       if (idAcertado !== null) {
-        acertos.push({ inimigoId: idAcertado, pontoImpacto: _vAlvo.clone() });
+        acertos.push({ inimigoId: idAcertado, pontoImpacto: _vAlvo.clone(), pontoFraco });
       }
       this.emitirTracador(origemTracador, _vAlvo);
       this.emitirFaiscas(
         _vAlvo,
         idAcertado !== null ? (cfg.id === 'sg12' ? 6 : 11) : 4,
-        idAcertado !== null ? 0xffb14a : 0xff5a36,
+        pontoFraco ? 0xffd045 : idAcertado !== null ? 0xffb14a : 0xff5a36,
       );
     }
 
@@ -411,6 +418,15 @@ export class ArmaPistola {
     let cur: THREE.Object3D | null = obj;
     while (cur) {
       if (cur.userData.ignorarRaycast) return true;
+      cur = cur.parent;
+    }
+    return false;
+  }
+
+  private ehPontoFraco(obj: THREE.Object3D): boolean {
+    let cur: THREE.Object3D | null = obj;
+    while (cur) {
+      if (cur.userData.pontoFraco === true) return true;
       cur = cur.parent;
     }
     return false;

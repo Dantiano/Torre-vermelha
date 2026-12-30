@@ -3,7 +3,7 @@
  * Sem dependências de DOM ou Three.js para permitir testes unitários rápidos.
  */
 
-export type EstadoJogo = 'title' | 'playing' | 'paused' | 'victory' | 'defeat';
+export type EstadoJogo = 'title' | 'playing' | 'paused' | 'floor_clear' | 'victory' | 'defeat';
 
 export type ArquetipoInimigo = 'perseguidor' | 'flanqueador' | 'investida' | 'drone';
 
@@ -353,8 +353,8 @@ export function verificarResultadoPartida(
 export function podeSpawnarInimigo(
   ativos: number,
   abates: number,
-  maxAtivos = CONFIG.maxInimigosAtivos,
-  metaAbates = CONFIG.abatesVitoria,
+  maxAtivos: number = CONFIG.maxInimigosAtivos,
+  metaAbates: number = CONFIG.abatesVitoria,
 ): boolean {
   if (ativos >= maxAtivos) return false;
   return abates + ativos < metaAbates;
@@ -952,8 +952,156 @@ export function aplicarDanoChefe5(
     danoAplicado,
     derrotadoAgora: derrotado,
   };
+}// ============================================================
+// Progressão Jogável: B1 → Data Center → Arsenal → Escritórios → Chefe 5
+// ============================================================
+
+export type IdAndar = 'b1' | 'datacenter' | 'arsenal' | 'escritorios' | 'chefe5';
+
+export interface ConfigAndar {
+  id: IdAndar;
+  numero: number;
+  nome: string;
+  nomeCurto: string;
+  subtitulo: string;
+  temaSala: 'b1' | 'datacenter' | 'arsenal' | 'escritorios';
+  metaAbates: number;
+  arquetipos: readonly ArquetipoInimigo[];
+  maxAtivos: number;
+  ehChefe: boolean;
+  corDestaqueHex: string;
+  spawnsIniciais: readonly { x: number; z: number }[];
 }
 
+export const OBSTACULO_PLATAFORMA_CHEFE_5: CaixaAABB = {
+  id: 'chefe5-plataforma',
+  minX: -2.85,
+  maxX: 2.85,
+  minZ: -10.35,
+  maxZ: -4.65,
+  altura: 4.5,
+  tipo: 'caixa',
+};
 
+export const ANDARES_CAMPANHA: readonly ConfigAndar[] = [
+  {
+    id: 'b1',
+    numero: 1,
+    nome: 'Setor B1',
+    nomeCurto: 'B1',
+    subtitulo: 'Sentinela & Pesado',
+    temaSala: 'b1',
+    metaAbates: 6,
+    arquetipos: ['perseguidor', 'investida', 'perseguidor'],
+    maxAtivos: 3,
+    ehChefe: false,
+    corDestaqueHex: '#ff3b30',
+    spawnsIniciais: [
+      { x: -2.2, z: 4.4 },
+      { x: 0.0, z: 1.9 },
+      { x: 2.2, z: 3.3 },
+    ],
+  },
+  {
+    id: 'datacenter',
+    numero: 2,
+    nome: 'Data Center',
+    nomeCurto: 'Data Center',
+    subtitulo: 'Patrulheiro & Vespa',
+    temaSala: 'datacenter',
+    metaAbates: 8,
+    arquetipos: ['flanqueador', 'drone', 'perseguidor'],
+    maxAtivos: 3,
+    ehChefe: false,
+    corDestaqueHex: '#38bdf8',
+    spawnsIniciais: [
+      { x: -3.2, z: 2.6 },
+      { x: 0.4, z: -2.8 },
+      { x: 3.2, z: 2.2 },
+    ],
+  },
+  {
+    id: 'arsenal',
+    numero: 3,
+    nome: 'Arsenal',
+    nomeCurto: 'Arsenal',
+    subtitulo: 'Pesado & Patrulheiro',
+    temaSala: 'arsenal',
+    metaAbates: 8,
+    arquetipos: ['investida', 'flanqueador', 'perseguidor'],
+    maxAtivos: 3,
+    ehChefe: false,
+    corDestaqueHex: '#fb923c',
+    spawnsIniciais: [
+      { x: -2.6, z: 3.4 },
+      { x: 0.0, z: 1.6 },
+      { x: 2.8, z: 3.6 },
+    ],
+  },
+  {
+    id: 'escritorios',
+    numero: 4,
+    nome: 'Escritórios',
+    nomeCurto: 'Escritórios',
+    subtitulo: 'Assalto Completo',
+    temaSala: 'escritorios',
+    metaAbates: 10,
+    arquetipos: ['flanqueador', 'drone', 'investida'],
+    maxAtivos: 3,
+    ehChefe: false,
+    corDestaqueHex: '#cbd5e1',
+    spawnsIniciais: [
+      { x: -3.0, z: 2.8 },
+      { x: 0.0, z: -2.6 },
+      { x: 3.0, z: 2.8 },
+    ],
+  },
+  {
+    id: 'chefe5',
+    numero: 5,
+    nome: 'Sistema Central',
+    nomeCurto: 'Chefe 5',
+    subtitulo: 'Blindagem & Pontos Fracos',
+    temaSala: 'b1',
+    metaAbates: 0,
+    arquetipos: ['drone'],
+    maxAtivos: 2,
+    ehChefe: true,
+    corDestaqueHex: '#ffd045',
+    spawnsIniciais: [{ x: -3.4, z: -3.8 }],
+  },
+];
 
+export const BONUS_CURA_PROXIMO_ANDAR = 35;
 
+export function obterConfigAndar(id?: string | null): ConfigAndar {
+  return ANDARES_CAMPANHA.find((a) => a.id === id) ?? ANDARES_CAMPANHA[0];
+}
+
+export function obterProximoAndar(id: IdAndar): ConfigAndar | null {
+  const idx = ANDARES_CAMPANHA.findIndex((a) => a.id === id);
+  if (idx < 0 || idx >= ANDARES_CAMPANHA.length - 1) return null;
+  return ANDARES_CAMPANHA[idx + 1];
+}
+
+export function escolherArquetipoAndar(id: IdAndar, ordemSpawn: number): ArquetipoInimigo {
+  const cfg = obterConfigAndar(id);
+  const lista = cfg.arquetipos;
+  return lista[((ordemSpawn % lista.length) + lista.length) % lista.length];
+}
+
+export function verificarResultadoAndar(
+  vidaJogador: number,
+  abates: number,
+  andar: ConfigAndar,
+  chefeDerrotado: boolean,
+  modoCampanha: boolean,
+): 'playing' | 'floor_clear' | 'victory' | 'defeat' {
+  if (vidaJogador <= 0) return 'defeat';
+  const concluiu = andar.ehChefe ? chefeDerrotado : abates >= andar.metaAbates;
+  if (!concluiu) return 'playing';
+  if (modoCampanha && obterProximoAndar(andar.id) !== null) {
+    return 'floor_clear';
+  }
+  return 'victory';
+}

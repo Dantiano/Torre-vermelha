@@ -8,6 +8,9 @@ import {
   interpolarAngulo,
 } from './regras';
 
+export const ID_ALVO_CHEFE_5 = -5;
+export const Z_CHEFE_5 = -7.5;
+
 /**
  * Chefe Andar 5 — Sistema Central intermediário (Etapa D).
  * Geometria 100% procedural (13 meshes totais, 0 PointLights extras):
@@ -16,7 +19,7 @@ import {
  */
 export class ChefeAndar5 {
   readonly grupo = new THREE.Group();
-  readonly centro = new THREE.Vector3(0, 2.35, -7.5);
+  readonly centro = new THREE.Vector3(0, 2.35, Z_CHEFE_5);
   readonly alvosRaycast: THREE.Object3D[] = [];
 
   private estadoInterno: EstadoChefe5 = criarEstadoChefe5();
@@ -27,6 +30,7 @@ export class ChefeAndar5 {
   private readonly matBlindagem: THREE.MeshStandardMaterial;
   private readonly matNucleo: THREE.MeshStandardMaterial;
   private readonly matPontoFraco: THREE.MeshStandardMaterial;
+  private readonly matTorreta: THREE.MeshStandardMaterial;
   private readonly matBarraFill: THREE.MeshBasicMaterial;
 
   private readonly anelExterno: THREE.Mesh;
@@ -38,11 +42,15 @@ export class ChefeAndar5 {
   private readonly barraFill: THREE.Mesh;
 
   private hitFlashTimer = 0;
+  private avisoAtaqueAtivo = false;
+  private flashDisparoTimer = 0;
   private yawTorretas = 0;
   private tempo = 0;
 
-  constructor(private readonly scene: THREE.Scene, isSoftwareGl: boolean, zPos = -7.5) {
+  constructor(private readonly scene: THREE.Scene, isSoftwareGl: boolean, zPos = Z_CHEFE_5) {
     this.grupo.position.set(0, 0, zPos);
+    this.grupo.userData.inimigoId = ID_ALVO_CHEFE_5;
+    this.grupo.userData.chefe5 = true;
     this.centro.set(0, 2.35, zPos);
 
     const regGeo = <T extends THREE.BufferGeometry>(g: T): T => {
@@ -59,6 +67,15 @@ export class ChefeAndar5 {
     );
     this.matBlindagem = regMat(
       new THREE.MeshStandardMaterial({ color: 0x454a54, roughness: 0.38, metalness: 0.72 }),
+    );
+    this.matTorreta = regMat(
+      new THREE.MeshStandardMaterial({
+        color: 0x454a54,
+        emissive: 0xff2b1f,
+        emissiveIntensity: 0.12,
+        roughness: 0.36,
+        metalness: 0.72,
+      }),
     );
     this.matNucleo = regMat(
       new THREE.MeshStandardMaterial({
@@ -83,7 +100,7 @@ export class ChefeAndar5 {
       new THREE.MeshBasicMaterial({ color: CONFIG_CHEFE_5.corPontoFraco, side: THREE.DoubleSide }),
     );
 
-    // 1. Plataforma elevada octogonal
+    // 1. Plataforma elevada octogonal (ignorada no raycast de dano para não absorver tiros)
     const plataforma = new THREE.Mesh(
       regGeo(new THREE.CylinderGeometry(2.6, 3.0, 0.85, 8)),
       this.matAco,
@@ -91,6 +108,7 @@ export class ChefeAndar5 {
     plataforma.position.y = 0.425;
     plataforma.castShadow = !isSoftwareGl;
     plataforma.receiveShadow = !isSoftwareGl;
+    plataforma.userData.ignorarRaycast = true;
     this.grupo.add(plataforma);
 
     // 2. Pedestal central blindado
@@ -113,13 +131,13 @@ export class ChefeAndar5 {
     this.alvosRaycast.push(nucleo);
 
     // 4–7. Quatro pontos fracos dourados (#ffd045) expostos quando os anéis abrem
-    const geoPfFB = regGeo(new THREE.BoxGeometry(0.62, 0.62, 0.18));
-    const geoPfLR = regGeo(new THREE.BoxGeometry(0.18, 0.62, 0.62));
+    const geoPfFB = regGeo(new THREE.BoxGeometry(0.66, 0.66, 0.22));
+    const geoPfLR = regGeo(new THREE.BoxGeometry(0.22, 0.66, 0.66));
     const specsPf: Array<{ geo: THREE.BufferGeometry; x: number; z: number }> = [
-      { geo: geoPfFB, x: 0, z: 0.72 },
-      { geo: geoPfFB, x: 0, z: -0.72 },
-      { geo: geoPfLR, x: -0.72, z: 0 },
-      { geo: geoPfLR, x: 0.72, z: 0 },
+      { geo: geoPfFB, x: 0, z: 0.74 },
+      { geo: geoPfFB, x: 0, z: -0.74 },
+      { geo: geoPfLR, x: -0.74, z: 0 },
+      { geo: geoPfLR, x: 0.74, z: 0 },
     ];
     for (const s of specsPf) {
       const pf = new THREE.Mesh(s.geo, this.matPontoFraco);
@@ -152,12 +170,12 @@ export class ChefeAndar5 {
 
     // 10–11. Duas torretas laterais de caixa sobre a plataforma elevada
     const geoTorreta = regGeo(new THREE.BoxGeometry(0.68, 0.56, 0.92));
-    this.torretaE = new THREE.Mesh(geoTorreta, this.matBlindagem);
+    this.torretaE = new THREE.Mesh(geoTorreta, this.matTorreta);
     this.torretaE.position.set(-1.95, 1.15, 0.95);
     this.torretaE.castShadow = !isSoftwareGl;
     this.torretaE.userData.chefe5 = true;
 
-    this.torretaD = new THREE.Mesh(geoTorreta, this.matBlindagem);
+    this.torretaD = new THREE.Mesh(geoTorreta, this.matTorreta);
     this.torretaD.position.set(1.95, 1.15, 0.95);
     this.torretaD.castShadow = !isSoftwareGl;
     this.torretaD.userData.chefe5 = true;
@@ -187,6 +205,23 @@ export class ChefeAndar5 {
     return this.estadoInterno;
   }
 
+  obterPosicaoTorreta(lado: 'esquerda' | 'direita'): THREE.Vector3 {
+    const t = lado === 'esquerda' ? this.torretaE : this.torretaD;
+    const out = new THREE.Vector3();
+    t.getWorldPosition(out);
+    return out;
+  }
+
+  definirAvisoAtaque(ativo: boolean): void {
+    this.avisoAtaqueAtivo = ativo;
+  }
+
+  acionarDisparoTorreta(): void {
+    this.flashDisparoTimer = 0.18;
+    this.matTorreta.emissive.setHex(0xffe066);
+    this.matTorreta.emissiveIntensity = 2.4;
+  }
+
   atualizar(dt: number, posJogador: THREE.Vector3, camera: THREE.Camera): void {
     this.tempo += dt;
     this.estadoInterno = avancarCicloChefe5(this.estadoInterno, dt);
@@ -198,6 +233,17 @@ export class ChefeAndar5 {
         this.matNucleo.emissive.setHex(0xd91810);
         this.matNucleo.emissiveIntensity = 0.9;
       }
+    }
+
+    if (this.flashDisparoTimer > 0) {
+      this.flashDisparoTimer = Math.max(0, this.flashDisparoTimer - dt);
+    } else if (this.avisoAtaqueAtivo) {
+      const pisca = 0.5 + Math.sin(this.tempo * 22) * 0.5;
+      this.matTorreta.emissive.setHex(0xffb830);
+      this.matTorreta.emissiveIntensity = 0.75 + pisca * 1.15;
+    } else {
+      this.matTorreta.emissive.setHex(0xff2b1f);
+      this.matTorreta.emissiveIntensity = 0.12;
     }
 
     // Rotação e abertura dos anéis de blindagem expondo os pontos fracos dourados
@@ -215,7 +261,7 @@ export class ChefeAndar5 {
     this.matPontoFraco.emissiveIntensity = 0.45 + ab * (1.8 + pulso);
     for (let i = 0; i < this.pontosFracos.length; i++) {
       const pf = this.pontosFracos[i];
-      const desloc = 0.72 + ab * 0.18;
+      const desloc = 0.74 + ab * 0.2;
       if (i === 0) pf.position.z = desloc;
       else if (i === 1) pf.position.z = -desloc;
       else if (i === 2) pf.position.x = -desloc;
@@ -251,12 +297,16 @@ export class ChefeAndar5 {
   resetar(): void {
     this.estadoInterno = criarEstadoChefe5();
     this.hitFlashTimer = 0;
+    this.avisoAtaqueAtivo = false;
+    this.flashDisparoTimer = 0;
     this.tempo = 0;
     this.grupo.visible = true;
     this.barraFill.scale.x = 1;
     this.barraFill.position.x = 0;
     this.matNucleo.emissive.setHex(0xd91810);
     this.matNucleo.emissiveIntensity = 0.9;
+    this.matTorreta.emissive.setHex(0xff2b1f);
+    this.matTorreta.emissiveIntensity = 0.12;
   }
 
   descartar(): void {

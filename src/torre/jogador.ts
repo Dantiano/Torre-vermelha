@@ -1,6 +1,8 @@
 import * as THREE from 'three';
 import {
   CONFIG,
+  CaixaAABB,
+  OBSTACULOS_SALA,
   aplicarDanoJogador,
   calcularPassoProcedural,
   resolverColisaoCirculoArena,
@@ -117,7 +119,16 @@ export class Jogador {
     return true;
   }
 
-  atualizar(dt: number, entrada: EntradaMovimento, camera: THREE.PerspectiveCamera): { iniciouDeslize: boolean } {
+  curar(quantidade: number): void {
+    this.vida = Math.min(CONFIG.vidaMaxima, this.vida + Math.max(0, quantidade));
+  }
+
+  atualizar(
+    dt: number,
+    entrada: EntradaMovimento,
+    camera: THREE.PerspectiveCamera,
+    obstaculosExtras?: readonly CaixaAABB[],
+  ): { iniciouDeslize: boolean } {
     this.invencivelTimer = Math.max(0, this.invencivelTimer - dt);
     this.deslizeRecarga = Math.max(0, this.deslizeRecarga - dt);
     this.flashDano = Math.max(0, this.flashDano - dt * 2.3);
@@ -180,7 +191,11 @@ export class Jogador {
 
     const proxX = this.pos.x + this.vel.x * dt;
     const proxZ = this.pos.z + this.vel.z * dt;
-    const resolvido = resolverColisaoCirculoArena(proxX, proxZ, CONFIG.raioJogador);
+    const obstaculos =
+      obstaculosExtras && obstaculosExtras.length > 0
+        ? [...OBSTACULOS_SALA, ...obstaculosExtras]
+        : OBSTACULOS_SALA;
+    const resolvido = resolverColisaoCirculoArena(proxX, proxZ, CONFIG.raioJogador, obstaculos);
     this.pos.x = resolvido.x;
     this.pos.z = resolvido.z;
 

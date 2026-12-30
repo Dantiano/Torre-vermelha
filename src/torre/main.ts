@@ -1,27 +1,37 @@
 import * as THREE from 'three';
 import { RoomEnvironment } from 'three/addons/environments/RoomEnvironment.js';
 import {
+  BONUS_CURA_PROXIMO_ANDAR,
   CONFIG,
+  CONFIG_CHEFE_5,
   EstadoJogo,
+  FaseChefe5,
+  IdAndar,
   IdArma,
+  OBSTACULO_PLATAFORMA_CHEFE_5,
   ResultadoAvaliacaoMira,
   avaliarAlinhamentoMira,
   calcularCorrecaoRotacional,
   calcularDanoArma,
   calcularFatorFriccaoMira,
   ciclarArmaAtivaId,
-  escolherArquetipoEtapa1,
+  escolherArquetipoAndar,
+  obterConfigAndar,
   obterNomeInimigo,
+  obterProximoAndar,
   podeSpawnarInimigo,
-  verificarResultadoPartida,
+  verificarResultadoAndar,
 } from './regras';
-import { construirSala, SalaConstruida } from './sala';
+import { construirSala, SalaConstruida, TemaSala } from './sala';
+import { CONFIG_TEMAS_SALA } from './temasSala';
+import { ChefeAndar5, ID_ALVO_CHEFE_5, Z_CHEFE_5 } from './chefe5';
 import { Jogador } from './jogador';
 import { ArmaPistola } from './arma';
 import { GerenciadorInimigos } from './inimigo';
 import { SistemaCalor } from './calor';
 import { AudioTorre } from './audio';
 import { GerenciadorControles } from './controles';
+import { TelemetriaSessao, coletarInfoDispositivo } from './telemetria';
 import {
   CONFIG_PADRAO,
   ConfiguracoesJogo,
@@ -81,6 +91,20 @@ export interface SnapshotHUD {
   sensibilidadeMira: number;
   mutado: boolean;
   avisoInimigoProximo: boolean;
+  andarId: IdAndar;
+  andarNumero: number;
+  andarNome: string;
+  andarSubtitulo: string;
+  andarEhChefe: boolean;
+  andarCorHex: string;
+  proximoAndarId: IdAndar | null;
+  proximoAndarNome: string | null;
+  modoCampanha: boolean;
+  chefeVida: number;
+  chefeVidaMax: number;
+  chefeFase: FaseChefe5;
+  chefeAbertura: number;
+  chefeAvisoAtaque: boolean;
   config: ConfiguracoesJogo;
 }
 
@@ -93,8 +117,10 @@ export class MotorTorreVermelha {
   private readonly scene: THREE.Scene;
   private readonly camera: THREE.PerspectiveCamera;
   private readonly envRT: THREE.WebGLRenderTarget;
+  private readonly maxAniso: number;
 
-  private readonly sala: SalaConstruida;
+  private sala: SalaConstruida;
+  private chefe5: ChefeAndar5 | null = null;
   private readonly jogador = new Jogador();
   private readonly arma: ArmaPistola;
   private readonly inimigos: GerenciadorInimigos;
@@ -103,6 +129,8 @@ export class MotorTorreVermelha {
   readonly controles: GerenciadorControles;
 
   private estado: EstadoJogo = 'title';
+  private andarAtualId: IdAndar = 'b1';
+  private modoCampanha = true;
   private abates = 0;
   private abatesEmMovimento = 0;
   private ordemSpawn = 0;
@@ -117,6 +145,12 @@ export class MotorTorreVermelha {
   private ultimoAnguloDanoDeg: number | null = null;
   private pulsoLuzDano = 0;
   private pulsoLuzCalor = 0;
+  private chefeAtaqueTimer = 2.6;
+  private chefeAvisoAtivo = false;
+  private chefeTorretaLado: 'esquerda' | 'direita' = 'esquerda';
+  private readonly _baseCorLuz = new THREE.Color();
+  private readonly _baseCorEmissivo = new THREE.Color();
+  private readonly _baseCorFog = new THREE.Color();
   private miraAssistida = true;
   private mirandoAds = false;
   private alvoNaMira: 'nenhum' | 'assistido' | 'travado' = 'nenhum';
@@ -136,12 +170,16 @@ export class MotorTorreVermelha {
   private config: ConfiguracoesJogo;
   private ultimaEscalaAplicada = -1;
   private ultimoUsarSombras = false;
+  private readonly telemetria = new TelemetriaSessao();
+  private readonly gpuRenderer: string;
 
   constructor(container: HTMLElement, onHUD: (snap: SnapshotHUD) => void) {
     this.container = container;
     this.onHUD = onHUD;
     this.config = carregarConfiguracoesSalvas();
-    this.isSoftwareGl = MotorTorreVermelha.detectarSoftwareGl();
+    const glInfo = MotorTorreVermelha.detectarGpu();
+    this.isSoftwareGl = glInfo.isSoftwareGl;
+    this.gpuRenderer = glInfo.gpuRenderer;
 
     this.renderer = new THREE.WebGLRenderer({
       antialias: !this.isSoftwareGl,
@@ -176,8 +214,9 @@ export class MotorTorreVermelha {
     this.scene.environmentIntensity = this.config.reflexosAmbiente;
     pmrem.dispose();
 
-    const maxAniso = this.renderer.capabilities.getMaxAnisotropy();
-    this.sala = construirSala(this.scene, maxAniso, this.isSoftwareGl);
+    this.maxAniso = this.renderer.capabilities.getMaxAnisotropy();
+    this.sala = construirSala(this.scene, this.maxAniso, this.isSoftwareGl, 'b1');
+    this.atualizarCoresBaseTema('b1');
     this.arma = new ArmaPistola(this.camera, this.scene);
     this.inimigos = new GerenciadorInimigos(this.scene, this.isSoftwareGl);
 
@@ -206,6 +245,7 @@ export class MotorTorreVermelha {
       },
     });
 
+    this.controles.definirTelemetria(this.telemetria);
     this.aplicarConfiguracoes(this.config, false);
 
     if (!this.isSoftwareGl) {
@@ -213,6 +253,9 @@ export class MotorTorreVermelha {
     }
 
     window.addEventListener('resize', this.onResize);
+    window.addEventListener('error', this.onWindowError);
+    window.addEventListener('unhandledrejection', this.onUnhandledRejection);
+    this.renderer.domElement.addEventListener('webglcontextlost', this.onContextLost);
     this.sincronizarDatasetEstado();
     this.posicionarCameraTitulo(0);
     this.emitirHUD(true);
@@ -222,14 +265,59 @@ export class MotorTorreVermelha {
     this.loop();
   }
 
-  private static detectarSoftwareGl(): boolean {
+  private readonly onWindowError = (e: ErrorEvent) => {
+    this.telemetria.registrarErro(`window.error: ${e.message || 'erro desconhecido'}`);
+  };
+
+  private readonly onUnhandledRejection = (e: PromiseRejectionEvent) => {
+    this.telemetria.registrarErro(`unhandledrejection: ${String(e.reason)}`);
+  };
+
+  private readonly onContextLost = () => {
+    this.telemetria.registrarErro('WebGL context lost');
+  };
+
+  gerarLogTxt(): string {
+    const cfgAndar = obterConfigAndar(this.andarAtualId);
+    const dispositivo = coletarInfoDispositivo({
+      gpuRenderer: this.gpuRenderer,
+      webgl2Ativo: this.renderer.capabilities.isWebGL2,
+      isSoftwareGl: this.isSoftwareGl,
+      maxAnisotropia: this.maxAniso,
+      pixelRatioEfetivo: this.renderer.getPixelRatio(),
+      sombrasAtivas: this.renderer.shadowMap.enabled,
+    });
+    return this.telemetria.gerarRelatorioTxt(
+      dispositivo,
+      {
+        estado: this.estado,
+        andarId: cfgAndar.id,
+        andarNome: cfgAndar.nome,
+        vida: Math.round(this.jogador.vida),
+        abates: this.abates,
+        abatesMeta: cfgAndar.metaAbates,
+        inimigosAtivos: this.inimigos.quantidadeVivos,
+        calorPercentual: this.calor.bonusPercentual,
+        armaId: this.arma.armaId,
+        chefeVida: this.chefe5 ? Math.round(this.chefe5.estado.vida) : null,
+        chefeFase: this.chefe5 ? this.chefe5.estado.fase : null,
+        tempoPartidaSeg: this.tempoPartida,
+      },
+      this.config,
+    );
+  }
+
+  private static detectarGpu(): { isSoftwareGl: boolean; gpuRenderer: string } {
     const gl = document.createElement('canvas').getContext('webgl2');
-    if (!gl) return true;
+    if (!gl) return { isSoftwareGl: true, gpuRenderer: 'WebGL2 indisponível' };
     const ext = gl.getExtension('WEBGL_debug_renderer_info');
     const param = ext ? ext.UNMASKED_RENDERER_WEBGL : gl.RENDERER;
     const gpu = String(gl.getParameter(param));
     gl.getExtension('WEBGL_lose_context')?.loseContext();
-    return /SwiftShader|llvmpipe|softpipe|Software|Basic Render/i.test(gpu);
+    return {
+      isSoftwareGl: /SwiftShader|llvmpipe|softpipe|Software|Basic Render/i.test(gpu),
+      gpuRenderer: gpu,
+    };
   }
 
   private readonly onResize = () => {
@@ -250,24 +338,112 @@ export class MotorTorreVermelha {
     }
   }
 
+  private atualizarCoresBaseTema(tema: TemaSala): void {
+    const cfgTema = CONFIG_TEMAS_SALA[tema];
+    this._baseCorLuz.setHex(cfgTema.corLuzes[0]);
+    this._baseCorEmissivo.setHex(cfgTema.corEmissivo);
+    this._baseCorFog.setHex(cfgTema.corFog);
+  }
+
+  private garantirTemaSala(tema: TemaSala): void {
+    if (this.sala.tema === tema) return;
+    this.sala.descartar();
+    this.sala = construirSala(this.scene, this.maxAniso, this.isSoftwareGl, tema);
+    this.atualizarCoresBaseTema(tema);
+    this.sala.aplicarGraficos({
+      qualidadeSombras: this.config.qualidadeSombras,
+      luzesDinamicas: this.config.luzesDinamicas,
+      fumacaCones: this.config.fumacaCones,
+      isSoftwareGl: this.isSoftwareGl,
+    });
+    if (this.scene.fog instanceof THREE.FogExp2) {
+      this.scene.fog.density = calcularDensidadeNeblina(this.config.neblinaAtmosferica);
+      this.scene.fog.color.copy(this._baseCorFog);
+    }
+    if (!this.isSoftwareGl) {
+      this.renderer.compile(this.scene, this.camera);
+    }
+  }
+
+  private descartarChefe5(): void {
+    if (this.chefe5) {
+      this.chefe5.descartar();
+      this.chefe5 = null;
+    }
+    this.chefeAvisoAtivo = false;
+  }
+
+  private garantirChefe5(exibir: boolean): void {
+    if (exibir) {
+      if (!this.chefe5) {
+        this.chefe5 = new ChefeAndar5(this.scene, this.isSoftwareGl, Z_CHEFE_5);
+      } else {
+        this.chefe5.resetar();
+      }
+      this.chefeAtaqueTimer = 2.8;
+      this.chefeAvisoAtivo = false;
+    } else {
+      this.descartarChefe5();
+    }
+  }
+
+  selecionarAndar(id: IdAndar): void {
+    const cfgAndar = obterConfigAndar(id);
+    this.andarAtualId = cfgAndar.id;
+    this.garantirTemaSala(cfgAndar.temaSala);
+    if (this.estado === 'title') {
+      this.garantirChefe5(cfgAndar.ehChefe);
+    }
+    this.emitirHUD(true);
+  }
+
   iniciarPartida(tentarPointerLock = true, desbloquearAudio = true): void {
+    this.iniciarAndar(this.andarAtualId, this.modoCampanha, tentarPointerLock, desbloquearAudio, false);
+  }
+
+  iniciarAndar(
+    id: IdAndar,
+    modoCampanha = true,
+    tentarPointerLock = true,
+    desbloquearAudio = true,
+    preservarProgressoCampanha = false,
+  ): void {
     if (desbloquearAudio) {
       this.audio.desbloquear();
     }
+    const cfgAndar = obterConfigAndar(id);
+    this.andarAtualId = cfgAndar.id;
+    this.modoCampanha = modoCampanha;
+    this.garantirTemaSala(cfgAndar.temaSala);
+
+    const vidaAnterior = this.jogador.vida;
+    const danoRecebidoAnterior = this.jogador.danoRecebidoTotal;
+    const armaAnterior = this.arma.armaId;
+
     this.estado = 'playing';
     this.sincronizarDatasetEstado();
 
     this.jogador.resetar();
-    this.calor.resetar();
-    this.arma.resetar('ar04');
+    if (preservarProgressoCampanha) {
+      this.jogador.vida = Math.min(CONFIG.vidaMaxima, Math.max(1, vidaAnterior + BONUS_CURA_PROXIMO_ANDAR));
+      this.jogador.danoRecebidoTotal = danoRecebidoAnterior;
+      this.arma.resetar(armaAnterior);
+    } else {
+      this.calor.resetar();
+      this.arma.resetar('ar04');
+    }
+
     this.inimigos.limpar();
     this.controles.limparEstados();
+    this.garantirChefe5(cfgAndar.ehChefe);
 
     this.abates = 0;
     this.abatesEmMovimento = 0;
     this.ordemSpawn = 0;
-    this.spawnTimer = 0.25;
-    this.tempoPartida = 0;
+    this.spawnTimer = cfgAndar.ehChefe ? 2.4 : CONFIG.tempoEntreSpawns;
+    if (!preservarProgressoCampanha) {
+      this.tempoPartida = 0;
+    }
     this.hitstopTimer = 0;
     this.acertoFlash = 0;
     this.abateFlash = 0;
@@ -280,18 +456,26 @@ export class MotorTorreVermelha {
     this.alvoNaMira = 'nenhum';
     this.alvoNaMiraNome = '';
 
-    // Etapa 1: 2 Sentinelas flanqueando 1 Pesado à frente da barreira central
-    this.inimigos.spawnar(escolherArquetipoEtapa1(this.ordemSpawn++), this.jogador.pos, { x: -2.2, z: 4.4 });
-    this.inimigos.spawnar(escolherArquetipoEtapa1(this.ordemSpawn++), this.jogador.pos, { x: 0.0, z: 1.9 });
-    this.inimigos.spawnar(escolherArquetipoEtapa1(this.ordemSpawn++), this.jogador.pos, { x: 2.2, z: 3.3 });
-    this.spawnTimer = CONFIG.tempoEntreSpawns;
+    for (const pos of cfgAndar.spawnsIniciais) {
+      this.inimigos.spawnar(escolherArquetipoAndar(cfgAndar.id, this.ordemSpawn++), this.jogador.pos, pos);
+    }
     this.arma.viewModel.visible = true;
+    this.telemetria.registrarInicioAndar(cfgAndar.id, cfgAndar.nome);
 
     if (tentarPointerLock && !('ontouchstart' in window)) {
       this.controles.solicitarPointerLock();
     }
 
     this.emitirHUD(true);
+  }
+
+  avancarProximoAndar(tentarPointerLock = true): void {
+    const prox = obterProximoAndar(this.andarAtualId);
+    if (!prox) {
+      this.iniciarAndar('b1', true, tentarPointerLock, true, false);
+      return;
+    }
+    this.iniciarAndar(prox.id, true, tentarPointerLock, true, true);
   }
 
   pausar(): void {
@@ -317,6 +501,7 @@ export class MotorTorreVermelha {
     this.controles.sairPointerLock();
     this.controles.limparEstados();
     this.inimigos.limpar();
+    this.garantirChefe5(obterConfigAndar(this.andarAtualId).ehChefe);
     this.sincronizarDatasetEstado();
     this.emitirHUD(true);
   }
@@ -489,28 +674,33 @@ export class MotorTorreVermelha {
       this.sala.faixaAlertaMaterial.emissive.setHex(0xff1008);
       this.sala.faixaAlertaMaterial.emissiveIntensity = 1.25 + this.pulsoLuzDano * 1.8;
     } else {
-      this.sala.luzElevador.color.setHex(0xff1a10);
-      this.sala.faixaAlertaMaterial.emissive.setHex(0xe6120a);
+      this.sala.luzElevador.color.copy(this._baseCorLuz);
+      this.sala.faixaAlertaMaterial.emissive.copy(this._baseCorEmissivo);
       this.sala.faixaAlertaMaterial.emissiveIntensity = 1.25;
     }
 
     if (this.scene.fog instanceof THREE.FogExp2) {
       this.scene.fog.color.setRGB(
-        0.067 + this.pulsoLuzDano * 0.16 + this.pulsoLuzCalor * 0.08,
-        0.047 + this.pulsoLuzCalor * 0.045,
-        0.067,
+        Math.min(1, this._baseCorFog.r + this.pulsoLuzDano * 0.16 + this.pulsoLuzCalor * 0.08),
+        Math.min(1, this._baseCorFog.g + this.pulsoLuzCalor * 0.045),
+        this._baseCorFog.b,
       );
     }
 
     if (this.estado === 'title') {
       this.tempoMenu += dt;
       this.posicionarCameraTitulo(this.tempoMenu);
+      if (this.chefe5) {
+        this.chefe5.atualizar(dt, this.camera.position, this.camera);
+      }
       return;
     }
 
     if (this.estado !== 'playing') {
       return;
     }
+
+    const cfgAndar = obterConfigAndar(this.andarAtualId);
 
     this.acertoFlash = Math.max(0, this.acertoFlash - dt * 5.2);
     this.abateFlash = Math.max(0, this.abateFlash - dt * 3.1);
@@ -561,10 +751,41 @@ export class MotorTorreVermelha {
       }
     }
 
+    if (this.chefe5 && !this.chefe5.estado.derrotado) {
+      const avChefe = avaliarAlinhamentoMira(
+        ID_ALVO_CHEFE_5,
+        this.jogador.pos.x,
+        this.jogador.pos.y,
+        this.jogador.pos.z,
+        this.jogador.yaw,
+        this.jogador.pitch,
+        this.chefe5.centro.x,
+        this.chefe5.centro.y,
+        this.chefe5.centro.z,
+        coneAssist * 1.2,
+        0.075,
+      );
+      if (avChefe && (!melhorAlvoMira || avChefe.angulo < melhorAlvoMira.angulo)) {
+        this._losDir.subVectors(this.chefe5.centro, this.jogador.pos);
+        const distChefe = this._losDir.length();
+        this._losDir.divideScalar(Math.max(0.001, distChefe));
+        this.raycasterLoS.set(this.jogador.pos, this._losDir);
+        this.raycasterLoS.far = Math.max(0.2, distChefe - 1.6);
+        const hitsObs = this.raycasterLoS.intersectObjects(this.sala.colisoresRaycast, false);
+        if (hitsObs.length === 0) {
+          melhorAlvoMira = avChefe;
+        }
+      }
+    }
+
     this.alvoNaMira = melhorAlvoMira ? melhorAlvoMira.estado : 'nenhum';
     if (melhorAlvoMira) {
-      const iniMira = this.inimigos.ativos.find((i) => i.id === melhorAlvoMira!.id);
-      this.alvoNaMiraNome = iniMira ? obterNomeInimigo(iniMira.arquetipo) : '';
+      if (melhorAlvoMira.id === ID_ALVO_CHEFE_5) {
+        this.alvoNaMiraNome = 'Sistema Central';
+      } else {
+        const iniMira = this.inimigos.ativos.find((i) => i.id === melhorAlvoMira!.id);
+        this.alvoNaMiraNome = iniMira ? obterNomeInimigo(iniMira.arquetipo) : '';
+      }
     } else {
       this.alvoNaMiraNome = '';
     }
@@ -615,6 +836,7 @@ export class MotorTorreVermelha {
         deslizar: entrada.deslizar,
       },
       this.camera,
+      this.chefe5 && !this.chefe5.estado.derrotado ? [OBSTACULO_PLATAFORMA_CHEFE_5] : undefined,
     );
     if (mov.iniciouDeslize) {
       this.audio.tocarDeslize();
@@ -625,13 +847,20 @@ export class MotorTorreVermelha {
       this.audio.tocarQuedaCalor();
     }
 
-    // Disparo da arma ativa (suporta 6 bagos simultâneos na SG-12)
+    // Disparo da arma ativa (suporta 6 bagos simultâneos na SG-12 e pontos fracos do Chefe 5)
     if (entrada.atirar) {
       const alvos = this.inimigos.vivosParaRaycast.map((i) => ({
         id: i.id,
         centro: i.centro,
         meshAlvo: i.grupo,
       }));
+      if (this.chefe5 && !this.chefe5.estado.derrotado) {
+        alvos.push({
+          id: ID_ALVO_CHEFE_5,
+          centro: this.chefe5.centro,
+          meshAlvo: this.chefe5.grupo,
+        });
+      }
       const tiro = this.arma.tentarAtirar(
         this.camera,
         alvos,
@@ -647,12 +876,39 @@ export class MotorTorreVermelha {
         if (tiro.acertos.length > 0) {
           const danoPorProjetil = calcularDanoArma(cfgArma.id, this.calor.bonus);
           const danoPorInimigo = new Map<number, number>();
+          let acertouPontoFracoChefe = false;
           for (const ac of tiro.acertos) {
-            danoPorInimigo.set(ac.inimigoId, (danoPorInimigo.get(ac.inimigoId) ?? 0) + danoPorProjetil);
+            if (ac.inimigoId === ID_ALVO_CHEFE_5 && this.chefe5 && !this.chefe5.estado.derrotado) {
+              const pf = Boolean(ac.pontoFraco);
+              const vulneravel = pf && this.chefe5.estado.abertura >= 0.45;
+              if (vulneravel) acertouPontoFracoChefe = true;
+              const resChefe = this.chefe5.aplicarDano(danoPorProjetil, pf);
+              this.telemetria.registrarAcertoChefe(
+                cfgAndar.id,
+                cfgAndar.nome,
+                vulneravel,
+                resChefe.danoAplicado,
+              );
+              if (resChefe.derrotadoAgora) {
+                this.abateFlash = 1;
+                this.criticoCalorFlash = 1;
+                this.pulsoLuzCalor = 1;
+                this.hitstopTimer = 0.09;
+                this.ultimoEventoCalor = 'NÚCLEO DESTRUÍDO';
+                this.arma.emitirOndaChoque(this.chefe5.centro, CONFIG_CHEFE_5.corPontoFraco, this.camera);
+                this.arma.emitirFaiscas(this.chefe5.centro, 42, CONFIG_CHEFE_5.corPontoFraco);
+                this.audio.tocarAbate(true);
+              } else if (vulneravel) {
+                this.ultimoEventoCalor = `CRÍTICO · ${resChefe.danoAplicado}`;
+                this.criticoCalorFlash = Math.max(this.criticoCalorFlash, 0.55);
+              }
+            } else {
+              danoPorInimigo.set(ac.inimigoId, (danoPorInimigo.get(ac.inimigoId) ?? 0) + danoPorProjetil);
+            }
           }
 
           this.acertoFlash = 1;
-          this.audio.tocarAcerto(this.calor.bonus >= 0.3 || cfgArma.id === 'sr20');
+          this.audio.tocarAcerto(acertouPontoFracoChefe || this.calor.bonus >= 0.3 || cfgArma.id === 'sr20');
 
           for (const [inimigoId, danoTotal] of danoPorInimigo) {
             const res = this.inimigos.aplicarDano(inimigoId, danoTotal, this.jogador.pos);
@@ -661,6 +917,7 @@ export class MotorTorreVermelha {
               const emMov = this.jogador.emMovimentoParaCalor;
               if (emMov) this.abatesEmMovimento += 1;
               const subiuCalor = this.calor.registrarAbate(emMov);
+              this.telemetria.registrarAbate(cfgAndar.id, cfgAndar.nome, this.calor.bonusPercentual);
               const criticoCalor = emMov || this.calor.bonus >= 0.2;
               this.abateFlash = 1;
               this.hitstopTimer = criticoCalor ? 0.056 : 0.04;
@@ -704,11 +961,72 @@ export class MotorTorreVermelha {
       this.mirandoAds,
     );
 
-    // Spawn de inimigos da Etapa 1 (Sentinela e Pesado, máximo 3 ativos, total 10)
+    // Spawn de inimigos conforme o andar (ou drones Vespa de escolta no Chefe 5)
     this.spawnTimer -= dt;
-    if (this.spawnTimer <= 0 && podeSpawnarInimigo(this.inimigos.quantidadeVivos, this.abates)) {
-      this.inimigos.spawnar(escolherArquetipoEtapa1(this.ordemSpawn++), this.jogador.pos);
+    if (cfgAndar.ehChefe) {
+      const limiteEscolta =
+        this.chefe5 && this.chefe5.estado.vida <= this.chefe5.estado.vidaMax * 0.5 ? 2 : 1;
+      if (
+        this.chefe5 &&
+        !this.chefe5.estado.derrotado &&
+        this.spawnTimer <= 0 &&
+        this.inimigos.quantidadeVivos < limiteEscolta
+      ) {
+        this.inimigos.spawnar('drone', this.jogador.pos);
+        this.spawnTimer = 6.5;
+      }
+    } else if (
+      this.spawnTimer <= 0 &&
+      podeSpawnarInimigo(this.inimigos.quantidadeVivos, this.abates, cfgAndar.maxAtivos, cfgAndar.metaAbates)
+    ) {
+      this.inimigos.spawnar(escolherArquetipoAndar(cfgAndar.id, this.ordemSpawn++), this.jogador.pos);
       this.spawnTimer = CONFIG.tempoEntreSpawns;
+    }
+
+    // Atualização e ataque telegrafado das torretas do Chefe 5
+    if (this.chefe5 && !this.chefe5.estado.derrotado) {
+      this.chefe5.atualizar(dt, this.jogador.pos, this.camera);
+      this.chefeAtaqueTimer -= dt;
+      const avisoAgora = this.chefeAtaqueTimer <= 0.72 && this.chefeAtaqueTimer > 0;
+      if (avisoAgora && !this.chefeAvisoAtivo) {
+        this.audio.tocarAvisoAtaque();
+      }
+      this.chefeAvisoAtivo = avisoAgora;
+      this.chefe5.definirAvisoAtaque(avisoAgora);
+
+      if (this.chefeAtaqueTimer <= 0) {
+        const origem = this.chefe5.obterPosicaoTorreta(this.chefeTorretaLado);
+        this.chefeTorretaLado = this.chefeTorretaLado === 'esquerda' ? 'direita' : 'esquerda';
+        this.chefe5.acionarDisparoTorreta();
+        this.arma.emitirTracadorExterno(origem, this.jogador.pos.clone());
+        this.arma.emitirFaiscas(origem, 8, 0xffd045);
+
+        // Checa se jogador está atrás de pilar/barreira (cobertura bloqueia o tiro)
+        this._losDir.subVectors(this.jogador.pos, origem);
+        const distTiro = this._losDir.length();
+        this._losDir.divideScalar(Math.max(0.001, distTiro));
+        this.raycasterLoS.set(origem, this._losDir);
+        this.raycasterLoS.far = Math.max(0.2, distTiro - 0.35);
+        const coberto = this.raycasterLoS.intersectObjects(this.sala.colisoresRaycast, false).length > 0;
+
+        if (!coberto && !this.jogador.deslizando) {
+          const levou = this.jogador.receberDano(CONFIG.danoInimigo);
+          if (levou) {
+            this.telemetria.registrarDanoJogador(cfgAndar.id, cfgAndar.nome, CONFIG.danoInimigo, 'torreta_chefe5');
+            this.pulsoLuzDano = 1;
+            this.arma.acionarFlinchDano();
+            const dx = origem.x - this.jogador.pos.x;
+            const dz = origem.z - this.jogador.pos.z;
+            const angMundo = Math.atan2(-dx, -dz);
+            this.ultimoAnguloDanoDeg = (-(angMundo - this.jogador.yaw) * 180) / Math.PI;
+            this.audio.tocarDanoJogador();
+            this.hitstopTimer = 0.048;
+          }
+        }
+        this.chefeAtaqueTimer = this.chefe5.estado.vida <= this.chefe5.estado.vidaMax * 0.5 ? 2.5 : 3.4;
+        this.chefeAvisoAtivo = false;
+        this.chefe5.definirAvisoAtaque(false);
+      }
     }
 
     // Atualização dos inimigos e peças de ragdoll
@@ -728,6 +1046,7 @@ export class MotorTorreVermelha {
     if (evt.desferiuGolpe) {
       const levou = this.jogador.receberDano(evt.dano);
       if (levou) {
+        this.telemetria.registrarDanoJogador(cfgAndar.id, cfgAndar.nome, evt.dano, 'inimigo');
         this.pulsoLuzDano = 1;
         this.arma.acionarFlinchDano();
         if (evt.posAtacante) {
@@ -744,13 +1063,21 @@ export class MotorTorreVermelha {
       }
     }
 
-    // Verifica vitória (10 abates) ou derrota (0 vida)
-    const outcome = verificarResultadoPartida(this.jogador.vida, this.abates);
+    // Verifica avanço de andar, vitória ou derrota
+    const chefeDerrotado = Boolean(this.chefe5?.estado.derrotado);
+    const outcome = verificarResultadoAndar(
+      this.jogador.vida,
+      this.abates,
+      cfgAndar,
+      chefeDerrotado,
+      this.modoCampanha,
+    );
     if (outcome !== 'playing') {
+      this.telemetria.registrarResultadoAndar(cfgAndar.id, cfgAndar.nome, outcome);
       this.estado = outcome;
       this.controles.sairPointerLock();
       this.controles.limparEstados();
-      this.audio.tocarResultado(outcome === 'victory');
+      this.audio.tocarResultado(outcome === 'victory' || outcome === 'floor_clear');
       this.sincronizarDatasetEstado();
       this.emitirHUD(true);
     }
@@ -761,13 +1088,16 @@ export class MotorTorreVermelha {
     this.hudTimer = 0;
     this.estadoEnviado = this.estado;
 
-    const avisoInimigoProximo = this.inimigos.ativos.some((e) => e.estado === 'aviso');
+    const cfgAndar = obterConfigAndar(this.andarAtualId);
+    const proxAndar = obterProximoAndar(this.andarAtualId);
+    const avisoInimigoProximo =
+      this.chefeAvisoAtivo || this.inimigos.ativos.some((e) => e.estado === 'aviso');
 
     this.onHUD({
       estado: this.estado,
       vida: Math.round(this.jogador.vida),
       abates: this.abates,
-      abatesMeta: CONFIG.abatesVitoria,
+      abatesMeta: cfgAndar.metaAbates,
       abatesEmMovimento: this.abatesEmMovimento,
       inimigosAtivos: this.inimigos.quantidadeVivos,
       calorPercentual: this.calor.bonusPercentual,
@@ -802,6 +1132,20 @@ export class MotorTorreVermelha {
       sensibilidadeMira: this.config.sensGeral,
       mutado: this.config.mutado,
       avisoInimigoProximo,
+      andarId: cfgAndar.id,
+      andarNumero: cfgAndar.numero,
+      andarNome: cfgAndar.nome,
+      andarSubtitulo: cfgAndar.subtitulo,
+      andarEhChefe: cfgAndar.ehChefe,
+      andarCorHex: cfgAndar.corDestaqueHex,
+      proximoAndarId: proxAndar?.id ?? null,
+      proximoAndarNome: proxAndar?.nome ?? null,
+      modoCampanha: this.modoCampanha,
+      chefeVida: this.chefe5 ? Math.round(this.chefe5.estado.vida) : 0,
+      chefeVidaMax: this.chefe5 ? this.chefe5.estado.vidaMax : CONFIG_CHEFE_5.vidaMax,
+      chefeFase: this.chefe5 ? this.chefe5.estado.fase : 'fechado',
+      chefeAbertura: this.chefe5 ? this.chefe5.estado.abertura : 0,
+      chefeAvisoAtaque: this.chefeAvisoAtivo,
       config: this.config,
     });
   }
@@ -857,6 +1201,10 @@ export class MotorTorreVermelha {
     }
 
     this.hudTimer += dt;
+    if (this.estado === 'playing') {
+      const cfgAndarFrame = obterConfigAndar(this.andarAtualId);
+      this.telemetria.registrarFrameJogo(rawDt * 1000, cfgAndarFrame.id, cfgAndarFrame.nome);
+    }
     this.atualizarSimulacao(dt);
     this.renderer.render(this.scene, this.camera);
     this.emitirHUD(false);
@@ -873,9 +1221,13 @@ export class MotorTorreVermelha {
     cancelAnimationFrame(this.frameId);
     window.clearTimeout(this.frameId);
     window.removeEventListener('resize', this.onResize);
+    window.removeEventListener('error', this.onWindowError);
+    window.removeEventListener('unhandledrejection', this.onUnhandledRejection);
+    this.renderer.domElement.removeEventListener('webglcontextlost', this.onContextLost);
     this.controles.descartar();
     this.arma.descartar(this.scene, this.camera);
     this.inimigos.descartar();
+    this.descartarChefe5();
     this.sala.descartar();
     this.audio.descartar();
     this.envRT.dispose();

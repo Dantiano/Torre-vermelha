@@ -30,6 +30,7 @@ import {
   detectarPlataformaHud,
   obterPresetHudPorPlataforma,
 } from '../torre/configuracoes';
+import { BotaoExportarLog } from './BotaoExportarLog';
 
 export type AbaConfig = 'camera' | 'controles' | 'graficos' | 'desempenho' | 'hud' | 'jogabilidade';
 
@@ -43,6 +44,7 @@ interface Props {
   onRedefinirHud: () => void;
   onAbrirEditorHud: () => void;
   onAbaMudar?: (aba: AbaConfig) => void;
+  onGerarLog: () => string;
   onRestaurar: () => void;
   onFechar: () => void;
 }
@@ -193,6 +195,7 @@ export function PainelConfiguracoes({
   onRedefinirHud,
   onAbrirEditorHud,
   onAbaMudar,
+  onGerarLog,
   onRestaurar,
   onFechar,
 }: Props) {
@@ -1082,13 +1085,16 @@ export function PainelConfiguracoes({
             </button>
           )}
 
-          <button
-            type="button"
-            onClick={onFechar}
-            className="industrial-clip-sm border border-red-400 bg-red-600 px-5 py-2 font-display text-sm font-bold tracking-[0.16em] text-white uppercase hover:bg-red-500"
-          >
-            Concluir
-          </button>
+          <div className="flex flex-wrap items-center gap-2">
+            <BotaoExportarLog gerarLog={onGerarLog} compacto />
+            <button
+              type="button"
+              onClick={onFechar}
+              className="industrial-clip-sm border border-red-400 bg-red-600 px-5 py-2 font-display text-sm font-bold tracking-[0.16em] text-white uppercase hover:bg-red-500"
+            >
+              Concluir
+            </button>
+          </div>
         </div>
       </div>
     </div>

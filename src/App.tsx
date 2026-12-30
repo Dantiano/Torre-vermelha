@@ -1,7 +1,17 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { Crosshair, Gamepad2, Pause, Play, RotateCcw, Settings, Volume2, VolumeX } from 'lucide-react';
 import { MotorTorreVermelha, SnapshotHUD } from './torre/main';
-import { CONFIG, formatarTempo, obterArsenalAtivo, obterConfigArma } from './torre/regras';
+import {
+  ANDARES_CAMPANHA,
+  BONUS_CURA_PROXIMO_ANDAR,
+  CONFIG,
+  CONFIG_CHEFE_5,
+  IdAndar,
+  formatarTempo,
+  obterArsenalAtivo,
+  obterConfigAndar,
+  obterConfigArma,
+} from './torre/regras';
 import {
   CONFIG_PADRAO,
   CORES_RETICULO_HEX,
@@ -17,12 +27,13 @@ const ARSENAL_ETAPA_1 = obterArsenalAtivo();
 import type { GerenciadorControles } from './torre/controles';
 import { ControlesToque } from './components/ControlesToque';
 import { AbaConfig, PainelConfiguracoes } from './components/PainelConfiguracoes';
+import { BotaoExportarLog } from './components/BotaoExportarLog';
 
 const HUD_INICIAL: SnapshotHUD = {
   estado: 'title',
   vida: CONFIG.vidaMaxima,
   abates: 0,
-  abatesMeta: CONFIG.abatesVitoria,
+  abatesMeta: ANDARES_CAMPANHA[0].metaAbates,
   abatesEmMovimento: 0,
   inimigosAtivos: 0,
   calorPercentual: 0,
@@ -57,6 +68,20 @@ const HUD_INICIAL: SnapshotHUD = {
   sensibilidadeMira: 1.0,
   mutado: false,
   avisoInimigoProximo: false,
+  andarId: 'b1',
+  andarNumero: 1,
+  andarNome: ANDARES_CAMPANHA[0].nome,
+  andarSubtitulo: ANDARES_CAMPANHA[0].subtitulo,
+  andarEhChefe: false,
+  andarCorHex: ANDARES_CAMPANHA[0].corDestaqueHex,
+  proximoAndarId: 'datacenter',
+  proximoAndarNome: 'Data Center',
+  modoCampanha: true,
+  chefeVida: CONFIG_CHEFE_5.vidaMax,
+  chefeVidaMax: CONFIG_CHEFE_5.vidaMax,
+  chefeFase: 'fechado',
+  chefeAbertura: 0,
+  chefeAvisoAtaque: false,
   config: CONFIG_PADRAO,
 };
 
@@ -104,6 +129,11 @@ export default function App() {
     controlesRef.current = motor.controles;
 
     const params = new URLSearchParams(window.location.search);
+    const andarParam = params.get('andar');
+    if (andarParam) {
+      const cfg = obterConfigAndar(andarParam);
+      motor.selecionarAndar(cfg.id);
+    }
     if (params.get('autostart') === '1') {
       motor.iniciarPartida(false, false);
     }
@@ -137,6 +167,17 @@ export default function App() {
     e?.currentTarget.blur();
     setConfigAberto(false);
     motorRef.current?.iniciarPartida(!mostrarToque);
+  }, [mostrarToque]);
+
+  const selecionarAndar = useCallback((id: IdAndar, e?: React.MouseEvent<HTMLButtonElement>) => {
+    e?.currentTarget.blur();
+    motorRef.current?.selecionarAndar(id);
+  }, []);
+
+  const avancarAndar = useCallback((e?: React.MouseEvent<HTMLButtonElement>) => {
+    e?.currentTarget.blur();
+    setConfigAberto(false);
+    motorRef.current?.avancarProximoAndar(!mostrarToque);
   }, [mostrarToque]);
 
   const abrirConfiguracoes = useCallback((e?: React.MouseEvent<HTMLButtonElement>) => {
@@ -224,6 +265,8 @@ export default function App() {
   const restaurarConfig = useCallback(() => {
     motorRef.current?.restaurarConfiguracoesPadrao();
   }, []);
+
+  const gerarLogTxt = useCallback(() => motorRef.current?.gerarLogTxt() ?? '', []);
 
   // Enter / Space inicia da tela título (exceto quando Configurações ou Editor HUD está aberto)
   useEffect(() => {
@@ -385,23 +428,26 @@ export default function App() {
       {/* TELA TÍTULO */}
       {hud.estado === 'title' && !previaHudAtiva && (
         <div
-          className="pointer-events-none fixed inset-0 z-30 flex flex-col justify-between p-6 sm:p-10"
+          className="pointer-events-none fixed inset-0 z-30 flex flex-col justify-between p-5 sm:p-9"
           style={{
             background:
-              'linear-gradient(95deg, rgba(8, 3, 4, 0.78) 0%, rgba(8, 3, 4, 0.32) 42%, rgba(8, 3, 4, 0.08) 100%)',
+              'linear-gradient(95deg, rgba(8, 3, 4, 0.80) 0%, rgba(8, 3, 4, 0.36) 46%, rgba(8, 3, 4, 0.08) 100%)',
           }}
         >
-          <div className="flex items-start justify-between">
-            <div className="font-mono text-[11px] font-bold tracking-[0.26em] text-red-300/80 uppercase hud-text-shadow">
-              EDIFÍCIO MERIDIANO · SETOR B1
+          <div className="flex items-start justify-between gap-3">
+            <div className="font-mono text-[11px] font-bold tracking-[0.26em] uppercase hud-text-shadow" style={{ color: hud.andarCorHex }}>
+              EDIFÍCIO MERIDIANO · ANDAR 0{hud.andarNumero} · {hud.andarNome}
+            </div>
+            <div className="hidden font-mono text-[10px] font-bold tracking-[0.18em] text-stone-300/80 uppercase lg:block hud-text-shadow">
+              B1 → Data Center → Arsenal → Escritórios → Chefe 5
             </div>
           </div>
 
-          <div className="flex max-w-xl flex-col items-start gap-5">
+          <div className="flex max-w-4xl flex-col items-start gap-4">
             {/* Emblema SVG customizado Torre Vermelha */}
             <svg
               viewBox="0 0 460 112"
-              className="w-[300px] drop-shadow-[0_10px_28px_rgba(0,0,0,0.9)] sm:w-[440px]"
+              className="w-[260px] drop-shadow-[0_10px_28px_rgba(0,0,0,0.9)] sm:w-[410px]"
               role="img"
               aria-label="Torre Vermelha"
             >
@@ -437,31 +483,66 @@ export default function App() {
               <line x1="48" y1="60" x2="365" y2="60" stroke="#dc2626" strokeWidth="2.5" strokeOpacity="0.85" />
             </svg>
 
+            {/* Seletor de Andar / Chefe com prévia 3D ao vivo */}
+            <div className="pointer-events-auto flex flex-col gap-1.5" data-testid="floor-selector">
+              <div className="font-mono text-[10px] font-bold tracking-[0.2em] text-stone-300/85 uppercase hud-text-shadow">
+                Selecionar Andar · {hud.andarSubtitulo}
+              </div>
+              <div className="flex flex-wrap gap-1.5 sm:flex-nowrap">
+                {ANDARES_CAMPANHA.map((andar) => {
+                  const ativo = andar.id === hud.andarId;
+                  return (
+                    <button
+                      key={andar.id}
+                      type="button"
+                      aria-pressed={ativo}
+                      aria-label={`Selecionar andar ${andar.numero} ${andar.nome}`}
+                      data-floor-id={andar.id}
+                      onClick={(e) => selecionarAndar(andar.id, e)}
+                      className={`industrial-clip-sm whitespace-nowrap border px-2.5 py-1.5 font-mono text-[10px] font-bold tracking-[0.12em] uppercase transition-colors sm:px-3 sm:text-[11px] ${
+                        ativo
+                          ? 'bg-[#1a0d10]/95 text-white'
+                          : 'border-stone-600/70 bg-[#12090b]/82 text-stone-300 hover:border-stone-300 hover:text-white'
+                      }`}
+                      style={ativo ? { borderColor: andar.corDestaqueHex, color: andar.corDestaqueHex } : undefined}
+                    >
+                      0{andar.numero} · {andar.nomeCurto}
+                    </button>
+                  );
+                })}
+              </div>
+            </div>
+
             <div className="flex flex-wrap items-center gap-3">
               <button
                 type="button"
                 data-start="true"
                 onClick={iniciar}
-                className="industrial-clip-sm pointer-events-auto flex items-center gap-3 border border-red-400 bg-red-600 px-8 py-3.5 font-display text-lg font-bold tracking-[0.22em] text-white uppercase shadow-[0_10px_30px_rgba(220,38,38,0.4)] transition-colors hover:bg-red-500 active:bg-red-700"
+                className="industrial-clip-sm pointer-events-auto flex items-center gap-3 border border-red-400 bg-red-600 px-8 py-3 font-display text-lg font-bold tracking-[0.22em] text-white uppercase shadow-[0_10px_30px_rgba(220,38,38,0.4)] transition-colors hover:bg-red-500 active:bg-red-700"
               >
                 <Play className="h-5 w-5 fill-current" />
-                <span>Iniciar</span>
+                <span>{hud.andarEhChefe ? 'Enfrentar Chefe' : `Iniciar · 0${hud.andarNumero}`}</span>
               </button>
               <button
                 type="button"
                 onClick={abrirConfiguracoes}
                 aria-label="Abrir configurações"
-                className="industrial-clip-sm pointer-events-auto flex items-center gap-2.5 border border-red-500/50 bg-[#12090b]/88 px-5 py-3.5 font-display text-sm font-bold tracking-[0.18em] text-stone-100 uppercase transition-colors hover:border-amber-300/80 hover:text-amber-200"
+                className="industrial-clip-sm pointer-events-auto flex items-center gap-2.5 border border-red-500/50 bg-[#12090b]/88 px-5 py-3 font-display text-sm font-bold tracking-[0.18em] text-stone-100 uppercase transition-colors hover:border-amber-300/80 hover:text-amber-200"
               >
                 <Settings className="h-4 w-4" />
                 <span>Configurações</span>
               </button>
+              <div className="pointer-events-auto">
+                <BotaoExportarLog gerarLog={gerarLogTxt} compacto />
+              </div>
             </div>
           </div>
 
           <div className="flex flex-wrap items-center justify-between gap-2 font-mono text-[11px] tracking-wider text-stone-300/85 uppercase hud-text-shadow">
             <span>WASD Mover · 1-2/Scroll Trocar Arma · Botão Dir./V Mira · Clique/F Atirar · Shift/Espaço Deslizar</span>
-            <span className="text-red-300/80">Andar 01 · Sentinela &amp; Pesado · AR-04 &amp; SG-12</span>
+            <span style={{ color: hud.andarCorHex }}>
+              0{hud.andarNumero} {hud.andarNome} · {hud.andarSubtitulo}
+            </span>
           </div>
         </div>
       )}
@@ -579,13 +660,22 @@ export default function App() {
               )}
 
               {cfgHud.hudMostrarAbates && (
-                <div className="flex items-baseline gap-2 pl-1 hud-text-shadow">
-                  <span className="font-mono text-[10px] font-bold tracking-[0.2em] text-stone-300/80 uppercase">
-                    Abates
-                  </span>
-                  <span data-testid="hud-kills" className="font-mono text-xl font-bold text-stone-100 tabular-nums">
-                    {hud.abates}/{hud.abatesMeta}
-                  </span>
+                <div className="flex flex-col gap-0.5 pl-1 hud-text-shadow">
+                  <div className="flex items-baseline gap-2">
+                    <span className="font-mono text-[10px] font-bold tracking-[0.2em] text-stone-300/80 uppercase">
+                      {hud.andarEhChefe ? 'Chefe' : 'Abates'}
+                    </span>
+                    <span data-testid="hud-kills" className="font-mono text-xl font-bold text-stone-100 tabular-nums">
+                      {hud.andarEhChefe ? `0${hud.andarNumero}` : `${hud.abates}/${hud.abatesMeta}`}
+                    </span>
+                  </div>
+                  <div
+                    data-testid="hud-floor-badge"
+                    className="font-mono text-[10px] font-bold tracking-[0.16em] uppercase"
+                    style={{ color: hud.andarCorHex }}
+                  >
+                    0{hud.andarNumero} · {hud.andarNome}
+                  </div>
                 </div>
               )}
             </div>
@@ -689,6 +779,61 @@ export default function App() {
                   {hud.ultimoEventoCalor}
                 </div>
               )}
+            </div>
+          )}
+
+          {/* Barra do Chefe Andar 5 (Sistema Central) */}
+          {hud.andarEhChefe && hud.estado === 'playing' && (
+            <div
+              data-testid="boss-hp-bar"
+              className="pointer-events-none fixed left-1/2 z-10 w-[min(360px,56vw)] -translate-x-1/2"
+              style={{
+                top:
+                  cfgHud.hudPosicaoCalor === 'topo_centro' && cfgHud.hudMostrarCalor
+                    ? `calc(env(safe-area-inset-top, 0px) + ${margemHudPx + 66 * cfgHud.hudEscala}px)`
+                    : safeTop,
+                opacity: cfgHud.hudOpacidade,
+              }}
+            >
+              <div
+                className={`industrial-clip-sm border px-3 py-1.5 transition-colors ${
+                  hud.chefeAvisoAtaque
+                    ? 'border-red-300 bg-[#32090b]/92'
+                    : hud.chefeAbertura >= 0.45
+                      ? 'border-[#ffd045] bg-[#1e1508]/90'
+                      : 'border-red-500/45 bg-[#12090b]/86'
+                }`}
+              >
+                <div className="flex items-baseline justify-between gap-2">
+                  <span className="font-display text-xs font-bold tracking-[0.18em] text-stone-100 uppercase">
+                    Sistema Central
+                  </span>
+                  <span
+                    className={`font-mono text-[10px] font-bold tracking-[0.12em] uppercase ${
+                      hud.chefeAbertura >= 0.45 ? 'text-[#ffd045]' : 'text-stone-400'
+                    }`}
+                  >
+                    {hud.chefeAvisoAtaque
+                      ? 'Disparo Iminente'
+                      : hud.chefeAbertura >= 0.45
+                        ? 'Pontos Fracos Expostos'
+                        : 'Blindagem Fechada'}
+                  </span>
+                </div>
+                <div className="mt-1 h-2 w-full overflow-hidden bg-black/75">
+                  <div
+                    className={`h-full transition-[width] duration-75 ${
+                      hud.chefeAbertura >= 0.45 ? 'bg-[#ffd045]' : 'bg-red-500'
+                    }`}
+                    style={{
+                      width: `${Math.max(0, Math.min(100, (hud.chefeVida / Math.max(1, hud.chefeVidaMax)) * 100))}%`,
+                    }}
+                  />
+                </div>
+                <div className="mt-0.5 flex justify-end font-mono text-[9px] font-bold text-stone-300 tabular-nums">
+                  {hud.chefeVida} / {hud.chefeVidaMax}
+                </div>
+              </div>
             </div>
           )}
 
@@ -1130,8 +1275,8 @@ export default function App() {
             <h2 className="font-display text-3xl font-bold tracking-[0.18em] text-stone-100 uppercase">
               Pausado
             </h2>
-            <p className="mt-1 font-mono text-xs tracking-wider text-red-300/80 uppercase">
-              Edifício Meridiano · Setor B1
+            <p className="mt-1 font-mono text-xs tracking-wider uppercase" style={{ color: hud.andarCorHex }}>
+              Andar 0{hud.andarNumero} · {hud.andarNome}
             </p>
 
             <div className="mt-5 flex flex-col gap-2.5">
@@ -1170,6 +1315,9 @@ export default function App() {
               >
                 Voltar ao Título
               </button>
+              <div className="border-t border-red-500/25 pt-3">
+                <BotaoExportarLog gerarLog={gerarLogTxt} className="justify-center" />
+              </div>
             </div>
           </div>
         </div>
@@ -1187,9 +1335,79 @@ export default function App() {
           onRedefinirHud={redefinirHud}
           onAbrirEditorHud={abrirEditorHud}
           onAbaMudar={setAbaConfig}
+          onGerarLog={gerarLogTxt}
           onRestaurar={restaurarConfig}
           onFechar={() => setConfigAberto(false)}
         />
+      )}
+
+      {/* MODAL DE ANDAR LIMPO (TRANSICÃO DA CAMPANHA) */}
+      {hud.estado === 'floor_clear' && (
+        <div className="fixed inset-0 z-40 flex items-center justify-center bg-black/78 p-4">
+          <div className="industrial-panel industrial-clip w-full max-w-md p-6 text-center sm:p-7">
+            <div className="font-mono text-[10px] font-bold tracking-[0.24em] uppercase" style={{ color: hud.andarCorHex }}>
+              Andar 0{hud.andarNumero} Limpo
+            </div>
+            <h2 className="mt-1 font-display text-3xl font-bold tracking-[0.16em] text-amber-300 uppercase sm:text-4xl">
+              {hud.andarNome}
+            </h2>
+            <p className="mt-1 font-mono text-xs tracking-wider text-stone-300/85 uppercase">
+              Recuperação tática +{BONUS_CURA_PROXIMO_ANDAR} vida · Calor preservado
+            </p>
+
+            <div className="mt-5 grid grid-cols-3 gap-2.5">
+              <div className="border border-red-500/30 bg-black/45 p-3">
+                <div className="font-mono text-[10px] tracking-widest text-stone-400 uppercase">Abates</div>
+                <div className="mt-1 font-mono text-xl font-bold text-stone-100 tabular-nums">
+                  {hud.abates}/{hud.abatesMeta}
+                </div>
+              </div>
+              <div className="border border-red-500/30 bg-black/45 p-3">
+                <div className="font-mono text-[10px] tracking-widest text-stone-400 uppercase">Calor</div>
+                <div className="mt-1 font-mono text-xl font-bold text-amber-300 tabular-nums">
+                  +{hud.calorPercentual}%
+                </div>
+              </div>
+              <div className="border border-red-500/30 bg-black/45 p-3">
+                <div className="font-mono text-[10px] tracking-widest text-stone-400 uppercase">Tempo</div>
+                <div className="mt-1 font-mono text-xl font-bold text-stone-100 tabular-nums">
+                  {formatarTempo(hud.tempoPartida)}
+                </div>
+              </div>
+            </div>
+
+            <div className="mt-6 flex flex-col gap-2.5">
+              <button
+                type="button"
+                data-start="true"
+                onClick={avancarAndar}
+                className="industrial-clip-sm border border-amber-300 bg-red-600 px-6 py-3 font-display text-base font-bold tracking-[0.18em] text-white uppercase hover:bg-red-500"
+              >
+                Avançar · {hud.proximoAndarNome ?? 'Próximo Andar'}
+              </button>
+              <button
+                type="button"
+                onClick={iniciar}
+                className="industrial-clip-sm border border-red-500/45 bg-stone-900 px-5 py-2 font-display text-sm font-bold tracking-[0.16em] text-stone-100 uppercase hover:border-red-400"
+              >
+                Reiniciar Andar
+              </button>
+              <button
+                type="button"
+                onClick={(e) => {
+                  e.currentTarget.blur();
+                  motorRef.current?.voltarAoTitulo();
+                }}
+                className="px-5 py-2 font-mono text-xs tracking-widest text-stone-400 uppercase hover:text-stone-100"
+              >
+                Voltar ao Título
+              </button>
+              <div className="border-t border-red-500/25 pt-3">
+                <BotaoExportarLog gerarLog={gerarLogTxt} className="justify-center" />
+              </div>
+            </div>
+          </div>
+        </div>
       )}
 
       {/* MODAL DE VITÓRIA / DERROTA */}
@@ -1201,19 +1419,27 @@ export default function App() {
                 hud.estado === 'victory' ? 'text-amber-300' : 'text-red-400'
               }`}
             >
-              {hud.estado === 'victory' ? 'Setor Limpo' : 'Queda'}
+              {hud.estado === 'victory'
+                ? hud.andarEhChefe
+                  ? 'Chefe Derrotado'
+                  : 'Setor Limpo'
+                : 'Queda'}
             </h2>
             <p className="mt-1 font-mono text-xs tracking-wider text-stone-300/80 uppercase">
               {hud.estado === 'victory'
-                ? '10 alvos neutralizados — protótipo concluído'
-                : 'Vida chegou a zero no Edifício Meridiano'}
+                ? hud.andarEhChefe
+                  ? 'Sistema Central neutralizado — Torre 01–05 concluída'
+                  : `Andar 0${hud.andarNumero} (${hud.andarNome}) concluído`
+                : `Vida chegou a zero em ${hud.andarNome}`}
             </p>
 
             <div className="mt-6 grid grid-cols-3 gap-2.5">
               <div className="border border-red-500/30 bg-black/45 p-3">
-                <div className="font-mono text-[10px] tracking-widest text-stone-400 uppercase">Abates</div>
+                <div className="font-mono text-[10px] tracking-widest text-stone-400 uppercase">
+                  {hud.andarEhChefe ? 'Chefe' : 'Abates'}
+                </div>
                 <div className="mt-1 font-mono text-xl font-bold text-stone-100 tabular-nums">
-                  {hud.abates}/{hud.abatesMeta}
+                  {hud.andarEhChefe ? `${hud.chefeVida}/${hud.chefeVidaMax}` : `${hud.abates}/${hud.abatesMeta}`}
                 </div>
               </div>
               <div className="border border-red-500/30 bg-black/45 p-3">
@@ -1238,10 +1464,14 @@ export default function App() {
               <button
                 type="button"
                 data-start="true"
-                onClick={iniciar}
+                onClick={hud.estado === 'victory' && hud.andarEhChefe ? avancarAndar : iniciar}
                 className="industrial-clip-sm border border-red-400 bg-red-600 px-6 py-3 font-display text-base font-bold tracking-[0.2em] text-white uppercase hover:bg-red-500"
               >
-                {hud.estado === 'victory' ? 'Jogar Novamente' : 'Reiniciar'}
+                {hud.estado === 'victory' && hud.andarEhChefe
+                  ? 'Nova Campanha (B1)'
+                  : hud.estado === 'victory'
+                    ? 'Jogar Novamente'
+                    : 'Reiniciar Andar'}
               </button>
               <button
                 type="button"
@@ -1251,8 +1481,11 @@ export default function App() {
                 }}
                 className="px-5 py-2 font-mono text-xs tracking-widest text-stone-400 uppercase hover:text-stone-100"
               >
-                Voltar ao Título
+                Voltar ao Seletor de Andares
               </button>
+              <div className="border-t border-red-500/25 pt-3">
+                <BotaoExportarLog gerarLog={gerarLogTxt} className="justify-center" />
+              </div>
             </div>
           </div>
         </div>

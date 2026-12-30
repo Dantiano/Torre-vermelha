@@ -1,4 +1,5 @@
 import { IdArma, calcularAceleracaoToque, calcularCurvaRespostaGamepad, obterArsenalAtivo } from './regras';
+import type { TelemetriaSessao } from './telemetria';
 
 export interface ComandosFrame {
   moverX: number;
@@ -78,12 +79,18 @@ export class GerenciadorControles {
   private readonly sensibilidadeToque = 0.0056;
   private readonly sensibilidadeTecladoGiro = 2.05;
   private readonly sensibilidadeGamepad = 2.85;
+  private telemetria: TelemetriaSessao | null = null;
+  private ultimoAnalogicoAtivo = false;
 
   constructor(canvas: HTMLCanvasElement, callbacks: CallbacksSistema) {
     this.canvas = canvas;
     this.callbacks = callbacks;
     this.carregarSensibilidade();
     this.registrarEventos();
+  }
+
+  definirTelemetria(telemetria: TelemetriaSessao): void {
+    this.telemetria = telemetria;
   }
 
   get sensibilidade(): number {
@@ -266,20 +273,32 @@ export class GerenciadorControles {
   definirAnalogicoToque(x: number, y: number): void {
     this.toqueMoverX = Math.max(-1, Math.min(1, x));
     this.toqueMoverY = Math.max(-1, Math.min(1, y));
+    const ativo = Math.hypot(this.toqueMoverX, this.toqueMoverY) > 0.12;
+    if (ativo && !this.ultimoAnalogicoAtivo && this.telemetria) {
+      this.telemetria.toque.toquesAnalogico++;
+    }
+    this.ultimoAnalogicoAtivo = ativo;
   }
 
   definirTiroToque(ativo: boolean): void {
-    if (ativo) this.callbacks.onPrimeiroInteracao();
+    if (ativo) {
+      this.callbacks.onPrimeiroInteracao();
+      if (!this.toqueAtirando && this.telemetria) this.telemetria.toque.toquesDisparo++;
+    }
     this.toqueAtirando = ativo;
   }
 
   definirMiraAdsToque(ativo: boolean): void {
-    if (ativo) this.callbacks.onPrimeiroInteracao();
+    if (ativo) {
+      this.callbacks.onPrimeiroInteracao();
+      if (!this.toqueMirandoAds && this.telemetria) this.telemetria.toque.toquesAds++;
+    }
     this.toqueMirandoAds = ativo;
   }
 
   acionarDeslizeToque(): void {
     this.callbacks.onPrimeiroInteracao();
+    if (this.telemetria) this.telemetria.toque.toquesDeslize++;
     this.deslizePendente = true;
   }
 
@@ -298,6 +317,7 @@ export class GerenciadorControles {
     const dy = clientY - this.ultimoToqueY;
     this.ultimoToqueX = clientX;
     this.ultimoToqueY = clientY;
+    this.telemetria?.registrarDragToque(dx, dy);
     // Guarda bruto para aplicar aceleração de velocidade no lerFrame(dt)
     this.toquePxYawPendente += dx;
     this.toquePxPitchPendente += dy;
@@ -412,6 +432,13 @@ export class GerenciadorControles {
       const pads = navigator.getGamepads();
       const pad = pads.find((p) => p && p.connected);
       if (pad) {
+        this.telemetria?.registrarGamepadFrame({
+          id: pad.id,
+          mapping: pad.mapping,
+          eixos: pad.axes,
+          qtdBotoes: pad.buttons.length,
+          algumBotaoPressionado: pad.buttons.some((b) => b.pressed || b.value > 0.35),
+        });
         const lx = calcularCurvaRespostaGamepad(pad.axes[0] ?? 0, this.deadzoneGamepad, 1.35);
         const ly = -calcularCurvaRespostaGamepad(pad.axes[1] ?? 0, this.deadzoneGamepad, 1.35);
         const rx = calcularCurvaRespostaGamepad(pad.axes[2] ?? 0, this.deadzoneGamepad, 1.9);
@@ -447,6 +474,8 @@ export class GerenciadorControles {
           this.callbacks.onPausar();
         }
         this.gamepadPauseAntes = pausePressed;
+      } else if (this.telemetria && this.telemetria.gamepad.conectadoAgora) {
+        this.telemetria.gamepad.conectadoAgora = false;
       }
     }
 

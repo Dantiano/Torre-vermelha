@@ -1,11 +1,13 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import {
+  ANDARES_CAMPANHA,
   ARMAS_ETAPA_1,
   ARSENAL,
   CONFIG,
   CONFIG_CHEFE_5,
   OBSTACULOS_SALA,
+  OBSTACULO_PLATAFORMA_CHEFE_5,
   anguloDentroConeMiraAssistida,
   aplicarDanoChefe5,
   aplicarDanoJogador,
@@ -25,19 +27,23 @@ import {
   ciclarArmaId,
   criarEstadoCalor,
   criarEstadoChefe5,
+  escolherArquetipoAndar,
   escolherArquetipoEtapa1,
   escolherArquetipoPorIndice,
   formatarTempo,
   interpolarAngulo,
   normalizarAngulo,
   obterArsenalAtivo,
+  obterConfigAndar,
   obterConfigArma,
   obterNomeInimigo,
+  obterProximoAndar,
   obterVidaMaximaInimigo,
   podeSpawnarInimigo,
   registrarAbateCalor,
   resolverColisaoCirculoArena,
   simularCorpoRagdoll,
+  verificarResultadoAndar,
   verificarResultadoPartida,
 } from './regras';
 import { CONFIG_TEMAS_SALA, TEMAS_SALA, obterConfigTemaSala } from './temasSala';
@@ -443,6 +449,48 @@ test('Etapa D Chefe Andar 5: ciclo de blindagem, pontos fracos #ffd045 e derrota
   assert.equal(fim.derrotadoAgora, true);
 });
 
+test('Progressao jogavel: ordem dos 5 andares, fallback B1 e arquetipos por andar', () => {
+  assert.deepEqual(
+    ANDARES_CAMPANHA.map((a) => a.id),
+    ['b1', 'datacenter', 'arsenal', 'escritorios', 'chefe5'],
+  );
+  assert.equal(obterConfigAndar(undefined).id, 'b1');
+  assert.equal(obterConfigAndar('inexistente').id, 'b1');
 
+  assert.equal(obterProximoAndar('b1')?.id, 'datacenter');
+  assert.equal(obterProximoAndar('datacenter')?.id, 'arsenal');
+  assert.equal(obterProximoAndar('arsenal')?.id, 'escritorios');
+  assert.equal(obterProximoAndar('escritorios')?.id, 'chefe5');
+  assert.equal(obterProximoAndar('chefe5'), null);
 
+  assert.equal(escolherArquetipoAndar('datacenter', 0), 'flanqueador');
+  assert.equal(escolherArquetipoAndar('datacenter', 1), 'drone');
+  assert.equal(escolherArquetipoAndar('arsenal', 0), 'investida');
+  assert.equal(escolherArquetipoAndar('chefe5', 0), 'drone');
+});
 
+test('Progressao jogavel: transicao floor_clear, vitoria no Chefe 5 e colisao da plataforma', () => {
+  const b1 = obterConfigAndar('b1');
+  const chefe5 = obterConfigAndar('chefe5');
+
+  assert.equal(verificarResultadoAndar(100, b1.metaAbates - 1, b1, false, true), 'playing');
+  assert.equal(verificarResultadoAndar(100, b1.metaAbates, b1, false, true), 'floor_clear');
+  assert.equal(verificarResultadoAndar(100, b1.metaAbates, b1, false, false), 'victory');
+  assert.equal(verificarResultadoAndar(0, b1.metaAbates, b1, false, true), 'defeat');
+
+  assert.equal(verificarResultadoAndar(100, 10, chefe5, false, true), 'playing');
+  assert.equal(verificarResultadoAndar(100, 0, chefe5, true, true), 'victory');
+  assert.equal(verificarResultadoAndar(0, 0, chefe5, true, true), 'defeat');
+
+  const colPlataforma = resolverColisaoCirculoArena(0, -7.5, CONFIG.raioJogador, [
+    ...OBSTACULOS_SALA,
+    OBSTACULO_PLATAFORMA_CHEFE_5,
+  ]);
+  assert.equal(colPlataforma.colidiu, true);
+  assert.ok(
+    colPlataforma.z >= OBSTACULO_PLATAFORMA_CHEFE_5.maxZ + CONFIG.raioJogador - 0.01 ||
+      colPlataforma.z <= OBSTACULO_PLATAFORMA_CHEFE_5.minZ - CONFIG.raioJogador + 0.01 ||
+      colPlataforma.x >= OBSTACULO_PLATAFORMA_CHEFE_5.maxX + CONFIG.raioJogador - 0.01 ||
+      colPlataforma.x <= OBSTACULO_PLATAFORMA_CHEFE_5.minX - CONFIG.raioJogador + 0.01,
+  );
+});
