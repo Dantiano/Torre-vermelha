@@ -3,6 +3,8 @@ import {
   Camera,
   Gauge,
   Gamepad2,
+  LayoutGrid,
+  Move,
   RotateCcw,
   SlidersHorizontal,
   Sparkles,
@@ -17,18 +19,30 @@ import {
   LimiteFps,
   ModoControlesToque,
   NivelNeblina,
+  PlataformaHud,
+  PosicaoArmaHud,
+  PosicaoCalorHud,
+  PosicaoVidaHud,
   PresetGrafico,
+  PresetHud,
   QualidadeParticulas,
   QualidadeSombras,
+  detectarPlataformaHud,
+  obterPresetHudPorPlataforma,
 } from '../torre/configuracoes';
 
-type AbaConfig = 'camera' | 'controles' | 'graficos' | 'desempenho' | 'jogabilidade';
+export type AbaConfig = 'camera' | 'controles' | 'graficos' | 'desempenho' | 'hud' | 'jogabilidade';
 
 interface Props {
   config: ConfiguracoesJogo;
   emPartida: boolean;
+  abaInicial?: AbaConfig;
   onAtualizar: <K extends keyof ConfiguracoesJogo>(chave: K, valor: ConfiguracoesJogo[K]) => void;
   onAplicarPreset: (preset: Exclude<PresetGrafico, 'personalizado'>) => void;
+  onAplicarPresetHud: (preset: Exclude<PresetHud, 'personalizado'>) => void;
+  onRedefinirHud: () => void;
+  onAbrirEditorHud: () => void;
+  onAbaMudar?: (aba: AbaConfig) => void;
   onRestaurar: () => void;
   onFechar: () => void;
 }
@@ -38,6 +52,7 @@ const ABAS: readonly { id: AbaConfig; label: string; Icone: typeof Camera }[] = 
   { id: 'controles', label: 'Controles', Icone: Gamepad2 },
   { id: 'graficos', label: 'Gráficos', Icone: Sparkles },
   { id: 'desempenho', label: 'Desempenho', Icone: Gauge },
+  { id: 'hud', label: 'HUD', Icone: LayoutGrid },
   { id: 'jogabilidade', label: 'Jogabilidade', Icone: SlidersHorizontal },
 ];
 
@@ -171,13 +186,40 @@ function GrupoOpcoes<T extends string | number>({
 export function PainelConfiguracoes({
   config,
   emPartida,
+  abaInicial = 'camera',
   onAtualizar,
   onAplicarPreset,
+  onAplicarPresetHud,
+  onRedefinirHud,
+  onAbrirEditorHud,
+  onAbaMudar,
   onRestaurar,
   onFechar,
 }: Props) {
-  const [aba, setAba] = useState<AbaConfig>('camera');
+  const [aba, setAba] = useState<AbaConfig>(abaInicial);
   const [confirmarReset, setConfirmarReset] = useState(false);
+
+  const trocarAba = (novaAba: AbaConfig) => {
+    setAba(novaAba);
+    onAbaMudar?.(novaAba);
+  };
+
+  const detectarEAplicarPlataforma = () => {
+    const toque =
+      typeof window !== 'undefined' &&
+      (window.matchMedia?.('(pointer: coarse)').matches || 'ontouchstart' in window);
+    const gamepadAtivo =
+      typeof navigator !== 'undefined' &&
+      typeof navigator.getGamepads === 'function' &&
+      Array.from(navigator.getGamepads()).some((g) => Boolean(g && g.connected));
+    const plataforma = detectarPlataformaHud({
+      largura: typeof window !== 'undefined' ? window.innerWidth : 1280,
+      altura: typeof window !== 'undefined' ? window.innerHeight : 720,
+      toque,
+      gamepadAtivo,
+    });
+    onAplicarPresetHud(obterPresetHudPorPlataforma(plataforma));
+  };
 
   const redefinirCameraArma = () => {
     onAtualizar('fovBase', 74);
@@ -193,21 +235,56 @@ export function PainelConfiguracoes({
 
   const painelNaDireita = emPartida && config.vmLado === 'esquerda';
 
+  const rotuloPresetHud: Record<PresetHud, string> = {
+    padrao: 'Padrão',
+    compacto: 'Compacto',
+    celular: 'Celular',
+    controle_tv: 'Controle / TV',
+    minimalista: 'Minimalista',
+    personalizado: 'Personalizado',
+  };
+
+  const rotuloPlataforma: Record<PlataformaHud, string> = {
+    desktop: 'Desktop',
+    celular: 'Celular',
+    tablet: 'Tablet',
+    tv: 'Controle / TV',
+  };
+
+  const plataformaAtual: PlataformaHud =
+    typeof window === 'undefined'
+      ? 'desktop'
+      : detectarPlataformaHud({
+          largura: window.innerWidth,
+          altura: window.innerHeight,
+          toque: window.matchMedia?.('(pointer: coarse)').matches || 'ontouchstart' in window,
+          gamepadAtivo:
+            typeof navigator !== 'undefined' &&
+            typeof navigator.getGamepads === 'function' &&
+            Array.from(navigator.getGamepads()).some((g) => Boolean(g && g.connected)),
+        });
+
   return (
     <div
       className={`fixed inset-0 z-50 flex items-center p-3 sm:p-5 ${
-        emPartida
-          ? painelNaDireita
-            ? 'justify-end bg-black/30'
-            : 'justify-start bg-black/30'
-          : 'justify-center bg-black/68 md:justify-start md:pl-10'
+        aba === 'hud'
+          ? 'justify-center bg-black/22'
+          : emPartida
+            ? painelNaDireita
+              ? 'justify-end bg-black/22'
+              : 'justify-start bg-black/22'
+            : 'justify-center bg-black/68 md:justify-start md:pl-10'
       }`}
       role="dialog"
       aria-modal="true"
       aria-label="Configurações do jogo"
       data-testid="settings-panel"
     >
-      <div className="industrial-panel industrial-clip flex max-h-[90vh] w-full max-w-[596px] flex-col overflow-hidden">
+      <div
+        className={`industrial-panel industrial-clip flex w-full max-w-[656px] flex-col overflow-hidden ${
+          aba === 'hud' ? 'max-h-[76vh]' : 'max-h-[90vh]'
+        }`}
+      >
         {/* Cabeçalho */}
         <div className="flex items-center justify-between gap-3 border-b border-red-500/30 bg-[#180c0f]/95 px-4 py-3 sm:px-5">
           <div>
@@ -246,8 +323,8 @@ export function PainelConfiguracoes({
                 role="tab"
                 type="button"
                 aria-selected={ativa}
-                onClick={() => setAba(id)}
-                className={`industrial-clip-sm flex shrink-0 items-center gap-1.5 border px-2 py-1.5 font-mono text-[10px] font-bold tracking-[0.07em] uppercase transition-colors whitespace-nowrap sm:px-2.5 sm:tracking-[0.09em] ${
+                onClick={() => trocarAba(id)}
+                className={`industrial-clip-sm flex shrink-0 items-center gap-1 border px-2 py-1.5 font-mono text-[9.5px] font-bold tracking-[0.06em] uppercase transition-colors whitespace-nowrap sm:gap-1.5 sm:px-2.5 sm:text-[10px] sm:tracking-[0.08em] ${
                   ativa
                     ? 'border-amber-300/85 bg-red-600/85 text-white'
                     : 'border-red-500/25 bg-black/45 text-stone-400 hover:border-red-400/55 hover:text-stone-100'
@@ -598,6 +675,240 @@ export function PainelConfiguracoes({
                   <strong className="text-stone-100">Sombras</strong> e{' '}
                   <strong className="text-stone-100">Fumaça</strong> na aba Gráficos.
                 </p>
+              </div>
+            </div>
+          )}
+
+          {aba === 'hud' && (
+            <div data-testid="hud-settings-tab">
+              <div className="mb-2 flex flex-wrap items-center justify-between gap-2 border-b border-red-500/25 pb-2.5">
+                <div className="min-w-0">
+                  <div className="font-mono text-[11px] font-bold tracking-[0.14em] text-stone-200 uppercase">
+                    Perfil · <span className="text-amber-300">{rotuloPresetHud[config.presetHud]}</span>
+                  </div>
+                  <p className="mt-0.5 text-[11px] text-stone-400">
+                    Plataforma detectada: <strong className="text-stone-200">{rotuloPlataforma[plataformaAtual]}</strong>
+                  </p>
+                </div>
+                <div className="flex flex-wrap gap-1.5">
+                  <button
+                    type="button"
+                    onClick={detectarEAplicarPlataforma}
+                    className="industrial-clip-sm border border-amber-300/65 bg-amber-500/15 px-2.5 py-1.5 font-mono text-[10px] font-bold tracking-[0.12em] text-amber-200 uppercase hover:bg-amber-500/25"
+                  >
+                    Auto ({rotuloPlataforma[plataformaAtual]})
+                  </button>
+                  <button
+                    type="button"
+                    onClick={onAbrirEditorHud}
+                    data-testid="open-hud-editor"
+                    className="industrial-clip-sm flex items-center gap-1.5 border border-red-400 bg-red-600/85 px-2.5 py-1.5 font-mono text-[10px] font-bold tracking-[0.12em] text-white uppercase hover:bg-red-500"
+                  >
+                    <Move className="h-3.5 w-3.5" />
+                    <span>Arrastar na Tela</span>
+                  </button>
+                </div>
+              </div>
+
+              <GrupoOpcoes<Exclude<PresetHud, 'personalizado'>>
+                label="Presets por Plataforma"
+                valor={config.presetHud === 'personalizado' ? ('__none__' as never) : config.presetHud}
+                dica="Ajusta escala, margem segura, opacidade e elementos para cada tipo de tela."
+                opcoes={[
+                  { id: 'padrao', texto: 'Padrão' },
+                  { id: 'compacto', texto: 'Compacto' },
+                  { id: 'celular', texto: 'Celular' },
+                  { id: 'controle_tv', texto: 'Controle / TV' },
+                  { id: 'minimalista', texto: 'Minimalista' },
+                ]}
+                onSelect={(p) => onAplicarPresetHud(p)}
+              />
+
+              <div className="mt-3 font-mono text-[10px] font-bold tracking-[0.2em] text-red-300 uppercase">
+                Aparência Global
+              </div>
+              <LinhaSlider
+                id="cfg-hud-escala"
+                label="Escala do HUD"
+                valorTexto={`${Math.round(config.hudEscala * 100)}%`}
+                min={0.7}
+                max={1.4}
+                step={0.05}
+                value={config.hudEscala}
+                dica="Aumente em TVs e monitores grandes; reduza para liberar visão central."
+                onChange={(v) => onAtualizar('hudEscala', v)}
+              />
+              <LinhaSlider
+                id="cfg-hud-opacidade"
+                label="Opacidade do HUD"
+                valorTexto={`${Math.round(config.hudOpacidade * 100)}%`}
+                min={0.35}
+                max={1.0}
+                step={0.05}
+                value={config.hudOpacidade}
+                onChange={(v) => onAtualizar('hudOpacidade', v)}
+              />
+              <LinhaSlider
+                id="cfg-hud-margem"
+                label="Margem Segura / Borda"
+                valorTexto={`${config.hudMargemSegura} px`}
+                min={0}
+                max={48}
+                step={2}
+                value={config.hudMargemSegura}
+                dica="Protege contra entalhes, cantos arredondados de celular e recorte de TV."
+                onChange={(v) => onAtualizar('hudMargemSegura', v)}
+              />
+
+              <div className="mt-3 font-mono text-[10px] font-bold tracking-[0.2em] text-red-300 uppercase">
+                Posicionamento dos Blocos
+              </div>
+              <GrupoOpcoes<PosicaoVidaHud>
+                label="Vida e Abates"
+                valor={config.hudPosicaoVida}
+                opcoes={[
+                  { id: 'topo_esq', texto: 'Topo Esq.' },
+                  { id: 'base_esq', texto: 'Base Esq.' },
+                  { id: 'topo_dir', texto: 'Topo Dir.' },
+                ]}
+                onSelect={(v) => onAtualizar('hudPosicaoVida', v)}
+              />
+              <GrupoOpcoes<PosicaoCalorHud>
+                label="Indicador de Calor"
+                valor={config.hudPosicaoCalor}
+                opcoes={[
+                  { id: 'topo_centro', texto: 'Topo Centro' },
+                  { id: 'base_centro', texto: 'Base Centro' },
+                  { id: 'acima_mira', texto: 'Acima da Mira' },
+                ]}
+                onSelect={(v) => onAtualizar('hudPosicaoCalor', v)}
+              />
+              <GrupoOpcoes<PosicaoArmaHud>
+                label="Barra de Arma"
+                valor={config.hudPosicaoArma}
+                opcoes={[
+                  { id: 'base_dir', texto: 'Base Dir.' },
+                  { id: 'base_esq', texto: 'Base Esq.' },
+                  { id: 'topo_dir', texto: 'Topo Dir.' },
+                ]}
+                onSelect={(v) => onAtualizar('hudPosicaoArma', v)}
+              />
+
+              <div className="mt-3 font-mono text-[10px] font-bold tracking-[0.2em] text-red-300 uppercase">
+                Elementos Visíveis
+              </div>
+              <LinhaToggle
+                label="Barra de Vida"
+                ativo={config.hudMostrarVida}
+                onToggle={() => onAtualizar('hudMostrarVida', !config.hudMostrarVida)}
+              />
+              <LinhaToggle
+                label="Contador de Abates"
+                ativo={config.hudMostrarAbates}
+                onToggle={() => onAtualizar('hudMostrarAbates', !config.hudMostrarAbates)}
+              />
+              <LinhaToggle
+                label="Barra de Calor"
+                ativo={config.hudMostrarCalor}
+                onToggle={() => onAtualizar('hudMostrarCalor', !config.hudMostrarCalor)}
+              />
+              <LinhaToggle
+                label="Barra do Arsenal"
+                ativo={config.hudMostrarArma}
+                dica="Opcional no celular, onde já existe o botão rápido de trocar arma."
+                onToggle={() => onAtualizar('hudMostrarArma', !config.hudMostrarArma)}
+              />
+              <LinhaToggle
+                label="Botões Utilitários no Topo"
+                ativo={config.hudMostrarUtilitarios}
+                dica="Em telas de toque mantém um botão compacto de pausa/configuração."
+                onToggle={() => onAtualizar('hudMostrarUtilitarios', !config.hudMostrarUtilitarios)}
+              />
+              <LinhaToggle
+                label="Nome do Inimigo na Mira"
+                ativo={config.hudMostrarAlvoNome}
+                onToggle={() => onAtualizar('hudMostrarAlvoNome', !config.hudMostrarAlvoNome)}
+              />
+              <LinhaToggle
+                label="Contador de FPS"
+                ativo={config.mostrarFps}
+                onToggle={() => onAtualizar('mostrarFps', !config.mostrarFps)}
+              />
+
+              <div className="mt-3 font-mono text-[10px] font-bold tracking-[0.2em] text-red-300 uppercase">
+                Controles de Toque (Celular / Tablet)
+              </div>
+              <GrupoOpcoes<ModoControlesToque>
+                label="Exibição dos Botões de Toque"
+                valor={config.controlesToqueAuto}
+                opcoes={[
+                  { id: 'auto', texto: 'Auto' },
+                  { id: 'sempre', texto: 'Sempre' },
+                  { id: 'oculto', texto: 'Oculto' },
+                ]}
+                onSelect={(v) => onAtualizar('controlesToqueAuto', v)}
+              />
+              <LinhaToggle
+                label="Inverter Lados (Modo Canhoto)"
+                ativo={config.toqueInverterLados}
+                dica="Move o analógico para a direita e os botões de ação para a esquerda."
+                onToggle={() => onAtualizar('toqueInverterLados', !config.toqueInverterLados)}
+              />
+              <LinhaSlider
+                id="cfg-toque-escala"
+                label="Escala dos Botões de Toque"
+                valorTexto={`${Math.round(config.toqueEscala * 100)}%`}
+                min={0.75}
+                max={1.35}
+                step={0.05}
+                value={config.toqueEscala}
+                onChange={(v) => onAtualizar('toqueEscala', v)}
+              />
+              <LinhaSlider
+                id="cfg-toque-opacidade"
+                label="Opacidade dos Controles de Toque"
+                valorTexto={`${Math.round(config.toqueOpacidade * 100)}%`}
+                min={0.35}
+                max={1.0}
+                step={0.05}
+                value={config.toqueOpacidade}
+                onChange={(v) => onAtualizar('toqueOpacidade', v)}
+              />
+              <LinhaSlider
+                id="cfg-toque-margem"
+                label="Margem da Borda (Toque)"
+                valorTexto={`${config.toqueMargemBorda} px`}
+                min={8}
+                max={48}
+                step={2}
+                value={config.toqueMargemBorda}
+                onChange={(v) => onAtualizar('toqueMargemBorda', v)}
+              />
+              <LinhaToggle
+                label="Botão Mira (ADS)"
+                ativo={config.toqueMostrarAds}
+                onToggle={() => onAtualizar('toqueMostrarAds', !config.toqueMostrarAds)}
+              />
+              <LinhaToggle
+                label="Botão Deslize"
+                ativo={config.toqueMostrarDeslize}
+                onToggle={() => onAtualizar('toqueMostrarDeslize', !config.toqueMostrarDeslize)}
+              />
+              <LinhaToggle
+                label="Botão Trocar Arma"
+                ativo={config.toqueMostrarTrocaArma}
+                onToggle={() => onAtualizar('toqueMostrarTrocaArma', !config.toqueMostrarTrocaArma)}
+              />
+
+              <div className="mt-3 flex justify-end border-t border-red-500/20 pt-2.5">
+                <button
+                  type="button"
+                  onClick={onRedefinirHud}
+                  className="industrial-clip-sm flex items-center gap-1.5 border border-stone-600 bg-stone-900/90 px-3 py-1.5 font-mono text-[10px] font-bold tracking-[0.14em] text-stone-300 uppercase hover:border-amber-300 hover:text-amber-200"
+                >
+                  <RotateCcw className="h-3.5 w-3.5" />
+                  <span>Redefinir Somente HUD</span>
+                </button>
               </div>
             </div>
           )}

@@ -5,7 +5,7 @@
 
 export type EstadoJogo = 'title' | 'playing' | 'paused' | 'victory' | 'defeat';
 
-export type ArquetipoInimigo = 'perseguidor' | 'flanqueador' | 'investida';
+export type ArquetipoInimigo = 'perseguidor' | 'flanqueador' | 'investida' | 'drone';
 
 export type IdArma = 'p09' | 'ar04' | 'smg08' | 'sg12' | 'sr20' | 'mg45';
 
@@ -375,12 +375,16 @@ export function escolherArquetipoEtapa1(ordemSpawn: number): ArquetipoInimigo {
 }
 
 export function obterVidaMaximaInimigo(arquetipo: ArquetipoInimigo): number {
-  return arquetipo === 'investida' ? Math.round(CONFIG.vidaInimigo * 1.4) : CONFIG.vidaInimigo;
+  if (arquetipo === 'investida') return Math.round(CONFIG.vidaInimigo * 1.4);
+  if (arquetipo === 'flanqueador') return 80;
+  if (arquetipo === 'drone') return 40;
+  return CONFIG.vidaInimigo;
 }
 
 export function obterNomeInimigo(arquetipo: ArquetipoInimigo): string {
   if (arquetipo === 'investida') return 'Pesado';
   if (arquetipo === 'flanqueador') return 'Patrulheiro';
+  if (arquetipo === 'drone') return 'Vespa';
   return 'Sentinela';
 }
 
@@ -572,6 +576,16 @@ export function calcularDirecaoArquetipo(
 ): { x: number; z: number } {
   const perpX = -dirParaJogadorZ * ladoFlanco;
   const perpZ = dirParaJogadorX * ladoFlanco;
+
+  if (arquetipo === 'drone') {
+    // Vespa: flanqueamento aéreo ágil com órbita ampla e leve aproximação
+    const pesoFechar = distJogador > 7.5 ? 0.68 : distJogador > 3.5 ? 0.28 : -0.15;
+    const pesoOrbita = distJogador > 2.4 ? 1.0 : 0.45;
+    const vx = dirParaJogadorX * pesoFechar + perpX * pesoOrbita;
+    const vz = dirParaJogadorZ * pesoFechar + perpZ * pesoOrbita;
+    const m = Math.hypot(vx, vz) || 1;
+    return { x: vx / m, z: vz / m };
+  }
 
   if (arquetipo === 'flanqueador') {
     // Orbita mantendo pressão constante e fecha rápido quando longe
@@ -831,6 +845,115 @@ export function avaliarAlinhamentoMira(
     estado: angulo <= coneTravadoRad ? 'travado' : 'assistido',
   };
 }
+
+// ============================================================
+// Etapa D: Chefe Andar 5 (Sistema Central intermediário)
+// ============================================================
+
+export type FaseChefe5 = 'fechado' | 'abrindo' | 'vulneravel' | 'fechando';
+
+export interface EstadoChefe5 {
+  vida: number;
+  vidaMax: number;
+  fase: FaseChefe5;
+  timerFase: number;
+  /** 0 = blindagem totalmente fechada; 1 = pontos fracos dourados expostos. */
+  abertura: number;
+  derrotado: boolean;
+}
+
+export const CONFIG_CHEFE_5 = {
+  vidaMax: 600,
+  duracaoFechado: 3.0,
+  duracaoAbrindo: 0.7,
+  duracaoVulneravel: 4.0,
+  duracaoFechando: 0.7,
+  multDanoBlindado: 0.15,
+  multDanoPontoFraco: 1.5,
+  corPontoFraco: 0xffd045,
+} as const;
+
+export function criarEstadoChefe5(): EstadoChefe5 {
+  return {
+    vida: CONFIG_CHEFE_5.vidaMax,
+    vidaMax: CONFIG_CHEFE_5.vidaMax,
+    fase: 'fechado',
+    timerFase: CONFIG_CHEFE_5.duracaoFechado,
+    abertura: 0,
+    derrotado: false,
+  };
+}
+
+export function avancarCicloChefe5(estado: EstadoChefe5, dt: number): EstadoChefe5 {
+  if (estado.derrotado) return estado;
+  const passo = Math.max(0, dt);
+  let fase = estado.fase;
+  let timer = estado.timerFase - passo;
+  let abertura = estado.abertura;
+
+  if (fase === 'fechado') {
+    abertura = 0;
+    if (timer <= 0) {
+      fase = 'abrindo';
+      timer = CONFIG_CHEFE_5.duracaoAbrindo + timer;
+    }
+  } else if (fase === 'abrindo') {
+    const progresso = 1 - Math.max(0, timer / CONFIG_CHEFE_5.duracaoAbrindo);
+    abertura = Math.max(0, Math.min(1, progresso));
+    if (timer <= 0) {
+      fase = 'vulneravel';
+      abertura = 1;
+      timer = CONFIG_CHEFE_5.duracaoVulneravel + timer;
+    }
+  } else if (fase === 'vulneravel') {
+    abertura = 1;
+    if (timer <= 0) {
+      fase = 'fechando';
+      timer = CONFIG_CHEFE_5.duracaoFechando + timer;
+    }
+  } else {
+    const progresso = Math.max(0, timer / CONFIG_CHEFE_5.duracaoFechando);
+    abertura = Math.max(0, Math.min(1, progresso));
+    if (timer <= 0) {
+      fase = 'fechado';
+      abertura = 0;
+      timer = CONFIG_CHEFE_5.duracaoFechado + timer;
+    }
+  }
+
+  return {
+    ...estado,
+    fase,
+    timerFase: Math.max(0, timer),
+    abertura,
+  };
+}
+
+export function aplicarDanoChefe5(
+  estado: EstadoChefe5,
+  danoBase: number,
+  atingiuPontoFraco: boolean,
+): { estado: EstadoChefe5; danoAplicado: number; derrotadoAgora: boolean } {
+  if (estado.derrotado || danoBase <= 0) {
+    return { estado, danoAplicado: 0, derrotadoAgora: false };
+  }
+  const vulneravel = atingiuPontoFraco && estado.abertura >= 0.45;
+  const mult = vulneravel ? CONFIG_CHEFE_5.multDanoPontoFraco : CONFIG_CHEFE_5.multDanoBlindado;
+  const danoAplicado = Math.max(1, Math.round(danoBase * mult));
+  const novaVida = Math.max(0, estado.vida - danoAplicado);
+  const derrotado = novaVida <= 0;
+
+  return {
+    estado: {
+      ...estado,
+      vida: novaVida,
+      derrotado,
+    },
+    danoAplicado,
+    derrotadoAgora: derrotado,
+  };
+}
+
 
 
 

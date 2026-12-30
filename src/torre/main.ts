@@ -25,13 +25,20 @@ import { GerenciadorControles } from './controles';
 import {
   CONFIG_PADRAO,
   ConfiguracoesJogo,
+  IdBlocoHud,
+  OffsetHud,
   PresetGrafico,
+  PresetHud,
+  aplicarOffsetHud,
   aplicarPresetGrafico,
+  aplicarPresetHud,
   atualizarCampoConfig,
   calcularDensidadeNeblina,
   calcularFatorParticulas,
   calcularPixelRatioEfetivo,
   carregarConfiguracoesSalvas,
+  clonarOffsetsHudPadrao,
+  restaurarHudPadrao,
   salvarConfiguracoes,
 } from './configuracoes';
 
@@ -346,8 +353,23 @@ export class MotorTorreVermelha {
     this.aplicarConfiguracoes(nova, true);
   }
 
+  definirPresetHud(preset: Exclude<PresetHud, 'personalizado'>): void {
+    const nova = aplicarPresetHud(this.config, preset);
+    this.aplicarConfiguracoes(nova, true);
+  }
+
+  atualizarOffsetHud(bloco: IdBlocoHud, offset: OffsetHud): void {
+    const nova = aplicarOffsetHud(this.config, bloco, offset);
+    this.aplicarConfiguracoes(nova, true);
+  }
+
+  redefinirHud(): void {
+    const nova = restaurarHudPadrao(this.config);
+    this.aplicarConfiguracoes(nova, true);
+  }
+
   restaurarConfiguracoesPadrao(): void {
-    this.aplicarConfiguracoes({ ...CONFIG_PADRAO }, true);
+    this.aplicarConfiguracoes({ ...CONFIG_PADRAO, hudOffsets: clonarOffsetsHudPadrao() }, true);
   }
 
   private aplicarConfiguracoes(cfg: ConfiguracoesJogo, persistir: boolean): void {

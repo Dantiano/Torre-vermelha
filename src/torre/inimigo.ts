@@ -62,6 +62,7 @@ export interface InimigoAtivo {
   inclinacaoZ: number;
   escalaBase: number;
   escalaYAtual: number;
+  cabecaBaseY: number;
   recoilHit: number;
   vida: number;
   vidaMax: number;
@@ -380,6 +381,15 @@ export class GerenciadorInimigos {
     sombra: THREE.BufferGeometry;
     barraBg: THREE.BufferGeometry;
     barraFill: THREE.BufferGeometry;
+    patPerna: THREE.BufferGeometry;
+    patTronco: THREE.BufferGeometry;
+    patCapacete: THREE.BufferGeometry;
+    patVisor: THREE.BufferGeometry;
+    patBraco: THREE.BufferGeometry;
+    patArmaCurta: THREE.BufferGeometry;
+    vespaCorpo: THREE.BufferGeometry;
+    vespaPropulsor: THREE.BufferGeometry;
+    vespaOlho: THREE.BufferGeometry;
   };
 
   readonly ativos: InimigoAtivo[] = [];
@@ -535,6 +545,35 @@ export class GerenciadorInimigos {
       sombra: reg(new THREE.CircleGeometry(0.7, 16)),
       barraBg: reg(new THREE.PlaneGeometry(0.78, 0.08)),
       barraFill: reg(new THREE.PlaneGeometry(0.72, 0.05)),
+      patPerna: reg(new THREE.BoxGeometry(0.14, 0.78, 0.17)),
+      patTronco: reg(new THREE.BoxGeometry(0.42, 0.66, 0.25)),
+      patCapacete: reg(new THREE.BoxGeometry(0.27, 0.24, 0.27)),
+      patVisor: reg(
+        (() => {
+          const shape = new THREE.Shape();
+          shape.moveTo(-0.125, 0.04);
+          shape.lineTo(0, -0.008);
+          shape.lineTo(0.125, 0.04);
+          shape.lineTo(0.115, -0.028);
+          shape.lineTo(0, -0.068);
+          shape.lineTo(-0.115, -0.028);
+          shape.closePath();
+          const g = new THREE.ExtrudeGeometry(shape, { depth: 0.05, bevelEnabled: false });
+          g.center();
+          return g;
+        })(),
+      ),
+      patBraco: reg(new THREE.BoxGeometry(0.11, 0.44, 0.12)),
+      patArmaCurta: reg(new THREE.BoxGeometry(0.065, 0.1, 0.36)),
+      vespaCorpo: reg(
+        (() => {
+          const g = new THREE.SphereGeometry(0.32, 12, 8);
+          g.scale(1.18, 0.56, 1.05);
+          return g;
+        })(),
+      ),
+      vespaPropulsor: reg(new THREE.CylinderGeometry(0.085, 0.068, 0.14, 8)),
+      vespaOlho: reg(new THREE.SphereGeometry(0.09, 8, 6)),
     };
   }
 
@@ -702,30 +741,245 @@ export class GerenciadorInimigos {
 
     const isPatrulheiro = arquetipo === 'flanqueador';
     const isPesado = arquetipo === 'investida';
+    const isDrone = arquetipo === 'drone';
 
     // Materiais individuais apenas para peito (permite hit flash branco por inimigo) e visor
-    const corVisor = isPatrulheiro ? 0xee2e18 : isPesado ? 0xf22810 : 0xe6140c;
-    const corpoMat = new THREE.MeshStandardMaterial({
-      color: 0xffffff,
-      map: isPatrulheiro
-        ? this.texPeitoPat
-        : isPesado
-          ? this.texPeitoPes
-          : this.texPeitoInf,
-      roughness: isPatrulheiro ? 0.68 : 0.44,
-      metalness: isPatrulheiro ? 0.28 : 0.62,
-    });
+    const corVisor = isDrone ? 0xff4a1c : isPatrulheiro ? 0xee2e18 : isPesado ? 0xf22810 : 0xe6140c;
+    const corpoMat = isDrone
+      ? new THREE.MeshStandardMaterial({
+          color: 0x3f444e,
+          roughness: 0.38,
+          metalness: 0.72,
+        })
+      : new THREE.MeshStandardMaterial({
+          color: 0xffffff,
+          map: isPatrulheiro
+            ? this.texPeitoPat
+            : isPesado
+              ? this.texPeitoPes
+              : this.texPeitoInf,
+          roughness: isPatrulheiro ? 0.68 : 0.44,
+          metalness: isPatrulheiro ? 0.28 : 0.62,
+        });
     const visorMat = new THREE.MeshStandardMaterial({
       color: isPatrulheiro ? 0x6b1208 : 0x5c0a06,
       emissive: corVisor,
-      emissiveIntensity: 1.38,
+      emissiveIntensity: isDrone ? 1.85 : 1.38,
       roughness: 0.16,
     });
 
     const id = this.proximoId++;
     const grupo = new THREE.Group();
     grupo.userData.inimigoId = id;
-    grupo.position.set(melhorPonto.x, 0, melhorPonto.z);
+    grupo.position.set(melhorPonto.x, isDrone ? 1.65 : 0, melhorPonto.z);
+
+    if (isDrone) {
+      // Vespa (Etapa B): esfera achatada + 4 propulsores + olho emissivo + barra HP = 8 meshes totais
+      const corpoPivot = new THREE.Group();
+      grupo.add(corpoPivot);
+
+      const troncoGrupo = new THREE.Group();
+      const corpo = new THREE.Mesh(this.geos.vespaCorpo, corpoMat);
+      corpo.castShadow = !this.isSoftwareGl;
+      troncoGrupo.add(corpo);
+      corpoPivot.add(troncoGrupo);
+
+      const cabecaPivot = new THREE.Group();
+      const olho = new THREE.Mesh(this.geos.vespaOlho, visorMat);
+      olho.position.set(0, 0, 0.31);
+      cabecaPivot.add(olho);
+      corpoPivot.add(cabecaPivot);
+
+      const criarPropulsor = (x: number, z: number): THREE.Group => {
+        const piv = new THREE.Group();
+        piv.position.set(x, -0.06, z);
+        const prop = new THREE.Mesh(this.geos.vespaPropulsor, this.matAcoArmadura);
+        prop.castShadow = !this.isSoftwareGl;
+        piv.add(prop);
+        return piv;
+      };
+      const bracoEPivot = criarPropulsor(-0.36, 0.24);
+      const bracoDPivot = criarPropulsor(0.36, 0.24);
+      const pernaEPivot = criarPropulsor(-0.36, -0.24);
+      const pernaDPivot = criarPropulsor(0.36, -0.24);
+      corpoPivot.add(bracoEPivot, bracoDPivot, pernaEPivot, pernaDPivot);
+
+      const barraGrupo = new THREE.Group();
+      barraGrupo.position.set(0, 0.48, 0);
+      barraGrupo.userData.ignorarRaycast = true;
+      const barraBg = new THREE.Mesh(this.geos.barraBg, this.matBarraBg);
+      barraBg.userData.ignorarRaycast = true;
+      const barraVidaFill = new THREE.Mesh(this.geos.barraFill, this.matBarraFill);
+      barraVidaFill.position.set(0, 0, 0.01);
+      barraVidaFill.userData.ignorarRaycast = true;
+      barraGrupo.add(barraBg, barraVidaFill);
+      grupo.add(barraGrupo);
+
+      this.scene.add(grupo);
+      const yawInicial = Math.atan2(posJogador.x - melhorPonto.x, posJogador.z - melhorPonto.z);
+      grupo.rotation.y = yawInicial;
+      const vidaMax = obterVidaMaximaInimigo(arquetipo);
+
+      this.ativos.push({
+        id,
+        arquetipo,
+        grupo,
+        corpoPivot,
+        cabecaPivot,
+        bracoEPivot,
+        bracoDPivot,
+        pernaEPivot,
+        pernaDPivot,
+        troncoGrupo,
+        corpoMat,
+        visorMat,
+        barraVidaFill,
+        pos: new THREE.Vector3(melhorPonto.x, 1.65, melhorPonto.z),
+        centro: new THREE.Vector3(melhorPonto.x, 1.65, melhorPonto.z),
+        velX: 0,
+        velZ: 0,
+        knockX: 0,
+        knockZ: 0,
+        yawAtual: yawInicial,
+        inclinacaoX: 0,
+        inclinacaoZ: 0,
+        escalaBase: 1.0,
+        escalaYAtual: 1,
+        cabecaBaseY: 0,
+        recoilHit: 0,
+        vida: vidaMax,
+        vidaMax,
+        estado: 'aproximar',
+        timerEstado: 0,
+        recargaInvestida: 2.0 + Math.random() * 1.4,
+        timerTrocaFlanco: 2.2 + Math.random() * 1.8,
+        investidaDirX: 0,
+        investidaDirZ: 1,
+        hitFlashTimer: 0,
+        ladoFlanco: Math.random() < 0.5 ? -1 : 1,
+        passoFase: Math.random() * Math.PI * 2,
+        faseTempo: Math.random() * 6.28,
+        velocidadeBase: 5.9,
+      });
+      return;
+    }
+
+    if (isPatrulheiro) {
+      // Patrulheiro (Etapa A): altura exata 1,78 m, 10 meshes totais (8 corpo/arma + 2 barra HP)
+      const corpoPivot = new THREE.Group();
+      grupo.add(corpoPivot);
+
+      const pernaEPivot = new THREE.Group();
+      pernaEPivot.position.set(-0.12, 0.78, 0);
+      const pernaE = new THREE.Mesh(this.geos.patPerna, this.matTrajeEscuro);
+      pernaE.position.y = -0.39;
+      pernaE.castShadow = !this.isSoftwareGl;
+      pernaEPivot.add(pernaE);
+
+      const pernaDPivot = new THREE.Group();
+      pernaDPivot.position.set(0.12, 0.78, 0);
+      const pernaD = new THREE.Mesh(this.geos.patPerna, this.matTrajeEscuro);
+      pernaD.position.y = -0.39;
+      pernaD.castShadow = !this.isSoftwareGl;
+      pernaDPivot.add(pernaD);
+      corpoPivot.add(pernaEPivot, pernaDPivot);
+
+      const troncoGrupo = new THREE.Group();
+      const tronco = new THREE.Mesh(this.geos.patTronco, corpoMat);
+      tronco.position.y = 1.11;
+      tronco.castShadow = !this.isSoftwareGl;
+      troncoGrupo.add(tronco);
+      corpoPivot.add(troncoGrupo);
+
+      const cabecaBaseY = 1.56;
+      const cabecaPivot = new THREE.Group();
+      cabecaPivot.position.set(0, cabecaBaseY, 0);
+      const capacete = new THREE.Mesh(this.geos.patCapacete, this.matAcoArmadura);
+      capacete.position.y = 0.1; // topo exato em 1,56 + 0,10 + 0,12 = 1,78 m
+      capacete.castShadow = !this.isSoftwareGl;
+      const visor = new THREE.Mesh(this.geos.patVisor, visorMat);
+      visor.position.set(0, 0.105, 0.135);
+      cabecaPivot.add(capacete, visor);
+      corpoPivot.add(cabecaPivot);
+
+      const bracoEPivot = new THREE.Group();
+      bracoEPivot.position.set(-0.265, 1.38, 0);
+      const bracoE = new THREE.Mesh(this.geos.patBraco, this.matBracoAlerta);
+      bracoE.position.set(0, -0.2, 0.04);
+      bracoE.rotation.x = -0.35;
+      bracoE.castShadow = !this.isSoftwareGl;
+      bracoEPivot.add(bracoE);
+
+      const bracoDPivot = new THREE.Group();
+      bracoDPivot.position.set(0.265, 1.38, 0);
+      const bracoD = new THREE.Mesh(this.geos.patBraco, this.matBracoAlerta);
+      bracoD.position.set(0, -0.2, 0.04);
+      bracoD.rotation.x = -0.35;
+      bracoD.castShadow = !this.isSoftwareGl;
+      const armaCurta = new THREE.Mesh(this.geos.patArmaCurta, this.matArma);
+      armaCurta.position.set(-0.09, -0.34, 0.24);
+      bracoDPivot.add(bracoD, armaCurta);
+      corpoPivot.add(bracoEPivot, bracoDPivot);
+
+      const barraGrupo = new THREE.Group();
+      barraGrupo.position.set(0, 2.04, 0);
+      barraGrupo.userData.ignorarRaycast = true;
+      const barraBg = new THREE.Mesh(this.geos.barraBg, this.matBarraBg);
+      barraBg.userData.ignorarRaycast = true;
+      const barraVidaFill = new THREE.Mesh(this.geos.barraFill, this.matBarraFill);
+      barraVidaFill.position.set(0, 0, 0.01);
+      barraVidaFill.userData.ignorarRaycast = true;
+      barraGrupo.add(barraBg, barraVidaFill);
+      grupo.add(barraGrupo);
+
+      this.scene.add(grupo);
+      const yawInicial = Math.atan2(posJogador.x - melhorPonto.x, posJogador.z - melhorPonto.z);
+      grupo.rotation.y = yawInicial;
+      const vidaMax = obterVidaMaximaInimigo(arquetipo);
+
+      this.ativos.push({
+        id,
+        arquetipo,
+        grupo,
+        corpoPivot,
+        cabecaPivot,
+        bracoEPivot,
+        bracoDPivot,
+        pernaEPivot,
+        pernaDPivot,
+        troncoGrupo,
+        corpoMat,
+        visorMat,
+        barraVidaFill,
+        pos: new THREE.Vector3(melhorPonto.x, 0, melhorPonto.z),
+        centro: new THREE.Vector3(melhorPonto.x, 1.05, melhorPonto.z),
+        velX: 0,
+        velZ: 0,
+        knockX: 0,
+        knockZ: 0,
+        yawAtual: yawInicial,
+        inclinacaoX: 0,
+        inclinacaoZ: 0,
+        escalaBase: 1.0,
+        escalaYAtual: 1,
+        cabecaBaseY,
+        recoilHit: 0,
+        vida: vidaMax,
+        vidaMax,
+        estado: 'aproximar',
+        timerEstado: 0,
+        recargaInvestida: 2.0 + Math.random() * 1.4,
+        timerTrocaFlanco: 2.4 + Math.random() * 2.0,
+        investidaDirX: 0,
+        investidaDirZ: 1,
+        hitFlashTimer: 0,
+        ladoFlanco: Math.random() < 0.5 ? -1 : 1,
+        passoFase: Math.random() * Math.PI * 2,
+        faseTempo: Math.random() * 6.28,
+        velocidadeBase: 5.6,
+      });
+      return;
+    }
 
     // Sombra de contato rente ao piso
     const sombra = new THREE.Mesh(this.geos.sombra, this.matSombra);
@@ -927,6 +1181,7 @@ export class GerenciadorInimigos {
       inclinacaoZ: 0,
       escalaBase,
       escalaYAtual: 1,
+      cabecaBaseY: 1.71,
       recoilHit: 0,
       vida: obterVidaMaximaInimigo(arquetipo),
       vidaMax: obterVidaMaximaInimigo(arquetipo),
@@ -1160,6 +1415,10 @@ export class GerenciadorInimigos {
 
       e.recargaInvestida = Math.max(0, e.recargaInvestida - dt);
       e.timerTrocaFlanco -= dt;
+      if (e.arquetipo === 'drone' && e.timerTrocaFlanco <= 0) {
+        e.ladoFlanco *= -1;
+        e.timerTrocaFlanco = 2.2 + Math.random() * 1.8;
+      }
       if (e.arquetipo === 'flanqueador' && e.timerTrocaFlanco <= 0) {
         e.ladoFlanco *= -1;
         e.timerTrocaFlanco = 2.6 + Math.random() * 2.2;
@@ -1279,8 +1538,10 @@ export class GerenciadorInimigos {
         alvoVz = -dirJZ * 0.4;
         taxaAcel = 11;
         escalaYAlvo = 1.0 + t * 0.08;
-        e.bracoEPivot.rotation.x = -1.45 * t - 0.15;
-        e.bracoDPivot.rotation.x = -1.45 * t - 0.15;
+        if (e.arquetipo !== 'drone') {
+          e.bracoEPivot.rotation.x = -1.45 * t - 0.15;
+          e.bracoDPivot.rotation.x = -1.45 * t - 0.15;
+        }
         e.visorMat.emissiveIntensity = 2.6 + Math.sin(t * 24) * 2.0;
         e.visorMat.color.setHex(0xffe066);
 
@@ -1293,13 +1554,21 @@ export class GerenciadorInimigos {
           e.velZ += dirJZ * 4.5;
           e.estado = 'recuperacao';
           e.timerEstado = CONFIG.tempoRecuperacaoAtaque;
-          e.bracoEPivot.rotation.x = 0.62;
-          e.bracoDPivot.rotation.x = 0.62;
+          if (e.arquetipo !== 'drone') {
+            e.bracoEPivot.rotation.x = 0.62;
+            e.bracoDPivot.rotation.x = 0.62;
+          }
           e.visorMat.color.setHex(
             e.arquetipo === 'flanqueador' ? 0x6b1208 : 0x5c0a06,
           );
           e.visorMat.emissive.setHex(
-            e.arquetipo === 'flanqueador' ? 0xee2e18 : e.arquetipo === 'investida' ? 0xf22810 : 0xe6140c,
+            e.arquetipo === 'drone'
+              ? 0xff4a1c
+              : e.arquetipo === 'flanqueador'
+                ? 0xee2e18
+                : e.arquetipo === 'investida'
+                  ? 0xf22810
+                  : 0xe6140c,
           );
         }
       } else if (e.estado === 'recuperacao') {
@@ -1307,9 +1576,11 @@ export class GerenciadorInimigos {
         alvoVx = 0;
         alvoVz = 0;
         taxaAcel = 5.5;
-        e.bracoEPivot.rotation.x = THREE.MathUtils.damp(e.bracoEPivot.rotation.x, 0, 8, dt);
-        e.bracoDPivot.rotation.x = THREE.MathUtils.damp(e.bracoDPivot.rotation.x, 0, 8, dt);
-        e.visorMat.emissiveIntensity = 1.35;
+        if (e.arquetipo !== 'drone') {
+          e.bracoEPivot.rotation.x = THREE.MathUtils.damp(e.bracoEPivot.rotation.x, 0, 8, dt);
+          e.bracoDPivot.rotation.x = THREE.MathUtils.damp(e.bracoDPivot.rotation.x, 0, 8, dt);
+        }
+        e.visorMat.emissiveIntensity = e.arquetipo === 'drone' ? 1.85 : 1.35;
         if (e.timerEstado <= 0) {
           e.estado = 'aproximar';
         }
@@ -1350,6 +1621,27 @@ export class GerenciadorInimigos {
       const velDireita = moveX * cosY - moveZ * sinY;
       const velocidadeTotal = Math.hypot(moveX, moveZ);
 
+      if (e.arquetipo === 'drone') {
+        const hoverY = 1.65 + Math.sin(e.faseTempo * 3.4) * 0.16;
+        const leanXAlvo = THREE.MathUtils.clamp(velFrente * 0.048 - e.recoilHit * 0.3, -0.35, 0.35);
+        const leanZAlvo = THREE.MathUtils.clamp(-velDireita * 0.048 - taxaGiro * 0.03, -0.32, 0.32);
+
+        e.inclinacaoX = THREE.MathUtils.damp(e.inclinacaoX, leanXAlvo, 10, dt);
+        e.inclinacaoZ = THREE.MathUtils.damp(e.inclinacaoZ, leanZAlvo, 10, dt);
+        e.escalaYAtual = THREE.MathUtils.damp(e.escalaYAtual, escalaYAlvo, 12, dt);
+
+        e.pos.y = hoverY;
+        e.grupo.position.set(e.pos.x, hoverY, e.pos.z);
+        e.grupo.rotation.y = e.yawAtual;
+        e.corpoPivot.position.set(0, 0, 0);
+        e.corpoPivot.rotation.set(e.inclinacaoX, 0, e.inclinacaoZ);
+        e.corpoPivot.scale.set(1, e.escalaYAtual, 1);
+
+        e.barraVidaFill.parent?.lookAt(camera.position);
+        e.centro.set(e.pos.x, hoverY, e.pos.z);
+        continue;
+      }
+
       // Movimentação procedural nos pivôs humanos (quadris, ombros, pescoço e drone)
       e.passoFase += velocidadeTotal * dt * 2.25;
       const gait = calcularPassoProcedural(e.passoFase, velocidadeTotal, e.velocidadeBase);
@@ -1378,7 +1670,7 @@ export class GerenciadorInimigos {
         10,
         dt,
       );
-      e.cabecaPivot.position.y = 1.71 + resp * 0.9;
+      e.cabecaPivot.position.y = e.cabecaBaseY + resp * 0.9;
 
       if (e.drone) {
         e.drone.position.x = 0.72 + Math.sin(e.faseTempo * 2.2) * 0.14;
@@ -1409,7 +1701,8 @@ export class GerenciadorInimigos {
       );
 
       e.barraVidaFill.parent?.lookAt(camera.position);
-      e.centro.set(e.pos.x, 1.15 * e.escalaYAtual + bobVertical, e.pos.z);
+      const alturaCentro = e.arquetipo === 'flanqueador' ? 1.05 : 1.15;
+      e.centro.set(e.pos.x, alturaCentro * e.escalaYAtual + bobVertical, e.pos.z);
     }
 
     return {

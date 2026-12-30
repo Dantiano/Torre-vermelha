@@ -3,13 +3,20 @@ import assert from 'node:assert/strict';
 import {
   CONFIG_PADRAO,
   PRESETS_GRAFICOS,
+  PRESETS_HUD,
+  aplicarOffsetHud,
   aplicarPresetGrafico,
+  aplicarPresetHud,
   atualizarCampoConfig,
   calcularDensidadeNeblina,
   calcularFatorParticulas,
   calcularFovAdsAjustado,
   calcularPixelRatioEfetivo,
+  detectarPlataformaHud,
   detectarPresetGrafico,
+  detectarPresetHud,
+  obterPresetHudPorPlataforma,
+  restaurarHudPadrao,
   sanitizarConfiguracoes,
 } from './configuracoes';
 
@@ -81,4 +88,84 @@ test('helpers de FOV ADS, neblina, particulas e pixel ratio retornam valores con
   assert.equal(calcularPixelRatioEfetivo(2, 1.25, true), 1);
   assert.equal(calcularPixelRatioEfetivo(1.5, 1.0, false), 1.5);
   assert.equal(calcularPixelRatioEfetivo(3, 1.5, false), 2.0);
+});
+
+test('sanitizarConfiguracoes mantem retrocompatibilidade e limita campos de HUD e toque', () => {
+  // Config antiga sem campos de HUD
+  const legado = sanitizarConfiguracoes({ fovBase: 82 });
+  assert.equal(legado.fovBase, 82);
+  assert.equal(legado.presetHud, 'padrao');
+  assert.equal(legado.hudEscala, 1.0);
+  assert.equal(legado.hudOffsets.vida.x, 0);
+  assert.equal(legado.toqueInverterLados, false);
+
+  // Valores fora de faixa / enums invalidos / offsets malformados
+  const clamped = sanitizarConfiguracoes({
+    hudEscala: 9,
+    hudOpacidade: 0.01,
+    hudMargemSegura: 120,
+    hudPosicaoVida: 'invalida' as never,
+    hudPosicaoCalor: 'meio' as never,
+    hudPosicaoArma: 'topo_esq' as never,
+    toqueEscala: 0.2,
+    toqueOpacidade: 5,
+    toqueMargemBorda: 2,
+    hudOffsets: {
+      vida: { x: 999, y: -999 },
+      calor: { x: Number.NaN, y: 12.6 },
+    } as never,
+  });
+  assert.equal(clamped.hudEscala, 1.4);
+  assert.equal(clamped.hudOpacidade, 0.35);
+  assert.equal(clamped.hudMargemSegura, 48);
+  assert.equal(clamped.hudPosicaoVida, 'topo_esq');
+  assert.equal(clamped.hudPosicaoCalor, 'topo_centro');
+  assert.equal(clamped.hudPosicaoArma, 'base_dir');
+  assert.equal(clamped.toqueEscala, 0.75);
+  assert.equal(clamped.toqueOpacidade, 1.0);
+  assert.equal(clamped.toqueMargemBorda, 8);
+  assert.equal(clamped.hudOffsets.vida.x, 300);
+  assert.equal(clamped.hudOffsets.vida.y, -300);
+  assert.equal(clamped.hudOffsets.calor.x, 0);
+  assert.equal(clamped.hudOffsets.calor.y, 13);
+});
+
+test('presets de HUD, offsets e restaurarHudPadrao funcionam sem afetar graficos ou camera', () => {
+  const base = { ...CONFIG_PADRAO, fovBase: 92, toqueInverterLados: true };
+  for (const nome of ['padrao', 'compacto', 'celular', 'controle_tv', 'minimalista'] as const) {
+    const aplicado = aplicarPresetHud(base, nome);
+    assert.equal(aplicado.presetHud, nome);
+    assert.equal(detectarPresetHud(aplicado), nome);
+    assert.equal(aplicado.hudEscala, PRESETS_HUD[nome].hudEscala);
+    // Trocar preset preserva preferencia de mao canhota e camera
+    assert.equal(aplicado.toqueInverterLados, true);
+    assert.equal(aplicado.fovBase, 92);
+  }
+
+  const celular = aplicarPresetHud(base, 'celular');
+  const ajustado = atualizarCampoConfig(celular, 'hudOpacidade', 0.6);
+  assert.equal(ajustado.presetHud, 'personalizado');
+
+  const arrastado = aplicarOffsetHud(celular, 'calor', { x: 45, y: -320 });
+  assert.equal(arrastado.hudOffsets.calor.x, 45);
+  assert.equal(arrastado.hudOffsets.calor.y, -300);
+  assert.equal(arrastado.presetHud, 'personalizado');
+
+  const reset = restaurarHudPadrao(arrastado);
+  assert.equal(reset.presetHud, 'padrao');
+  assert.equal(reset.hudOffsets.calor.x, 0);
+  assert.equal(reset.toqueInverterLados, false);
+  assert.equal(reset.fovBase, 92);
+});
+
+test('detectarPlataformaHud identifica celular, tablet, tv e desktop', () => {
+  assert.equal(detectarPlataformaHud({ largura: 844, altura: 390, toque: true, gamepadAtivo: false }), 'celular');
+  assert.equal(detectarPlataformaHud({ largura: 1024, altura: 768, toque: true, gamepadAtivo: false }), 'tablet');
+  assert.equal(detectarPlataformaHud({ largura: 1920, altura: 1080, toque: false, gamepadAtivo: true }), 'tv');
+  assert.equal(detectarPlataformaHud({ largura: 1440, altura: 900, toque: false, gamepadAtivo: false }), 'desktop');
+
+  assert.equal(obterPresetHudPorPlataforma('celular'), 'celular');
+  assert.equal(obterPresetHudPorPlataforma('tablet'), 'compacto');
+  assert.equal(obterPresetHudPorPlataforma('tv'), 'controle_tv');
+  assert.equal(obterPresetHudPorPlataforma('desktop'), 'padrao');
 });

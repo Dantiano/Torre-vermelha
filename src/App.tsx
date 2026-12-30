@@ -6,13 +6,17 @@ import {
   CONFIG_PADRAO,
   CORES_RETICULO_HEX,
   ConfiguracoesJogo,
+  IdBlocoHud,
+  OffsetHud,
   PresetGrafico,
+  PresetHud,
+  clonarOffsetsHudPadrao,
 } from './torre/configuracoes';
 
 const ARSENAL_ETAPA_1 = obterArsenalAtivo();
 import type { GerenciadorControles } from './torre/controles';
 import { ControlesToque } from './components/ControlesToque';
-import { PainelConfiguracoes } from './components/PainelConfiguracoes';
+import { AbaConfig, PainelConfiguracoes } from './components/PainelConfiguracoes';
 
 const HUD_INICIAL: SnapshotHUD = {
   estado: 'title',
@@ -71,7 +75,17 @@ export default function App() {
   const [hud, setHud] = useState<SnapshotHUD>(HUD_INICIAL);
   const [vidaGhost, setVidaGhost] = useState<number>(CONFIG.vidaMaxima);
   const [configAberto, setConfigAberto] = useState<boolean>(false);
+  const [abaConfig, setAbaConfig] = useState<AbaConfig>('camera');
+  const [modoEdicaoHud, setModoEdicaoHud] = useState<boolean>(false);
   const [viewportCompacto, setViewportCompacto] = useState<boolean>(() => detectarDispositivoToqueOuCompacto());
+  const dragBlocoRef = useRef<{
+    bloco: IdBlocoHud;
+    pointerId: number;
+    startX: number;
+    startY: number;
+    origX: number;
+    origY: number;
+  } | null>(null);
   const mostrarToque =
     hud.config.controlesToqueAuto === 'sempre'
       ? true
@@ -141,13 +155,79 @@ export default function App() {
     motorRef.current?.definirPresetGrafico(preset);
   }, []);
 
+  const aplicarPresetHud = useCallback((preset: Exclude<PresetHud, 'personalizado'>) => {
+    motorRef.current?.definirPresetHud(preset);
+  }, []);
+
+  const redefinirHud = useCallback(() => {
+    motorRef.current?.redefinirHud();
+  }, []);
+
+  const atualizarOffsetHud = useCallback((bloco: IdBlocoHud, offset: OffsetHud) => {
+    motorRef.current?.atualizarOffsetHud(bloco, offset);
+  }, []);
+
+  const zerarOffsetsHud = useCallback(() => {
+    motorRef.current?.atualizarConfiguracao('hudOffsets', clonarOffsetsHudPadrao());
+  }, []);
+
+  const abrirEditorHud = useCallback(() => {
+    setConfigAberto(false);
+    setModoEdicaoHud(true);
+  }, []);
+
+  const fecharEditorHud = useCallback(() => {
+    setModoEdicaoHud(false);
+    setAbaConfig('hud');
+    setConfigAberto(true);
+  }, []);
+
+  const iniciarDragBloco = useCallback(
+    (bloco: IdBlocoHud, e: React.PointerEvent<HTMLDivElement>) => {
+      if (!modoEdicaoHud) return;
+      e.stopPropagation();
+      e.preventDefault();
+      e.currentTarget.setPointerCapture(e.pointerId);
+      const orig = hud.config.hudOffsets[bloco];
+      dragBlocoRef.current = {
+        bloco,
+        pointerId: e.pointerId,
+        startX: e.clientX,
+        startY: e.clientY,
+        origX: orig.x,
+        origY: orig.y,
+      };
+    },
+    [hud.config.hudOffsets, modoEdicaoHud],
+  );
+
+  const moverDragBloco = useCallback(
+    (e: React.PointerEvent<HTMLDivElement>) => {
+      const st = dragBlocoRef.current;
+      if (!st || st.pointerId !== e.pointerId) return;
+      e.stopPropagation();
+      atualizarOffsetHud(st.bloco, {
+        x: Math.round(st.origX + (e.clientX - st.startX)),
+        y: Math.round(st.origY + (e.clientY - st.startY)),
+      });
+    },
+    [atualizarOffsetHud],
+  );
+
+  const encerrarDragBloco = useCallback((e: React.PointerEvent<HTMLDivElement>) => {
+    const st = dragBlocoRef.current;
+    if (!st || st.pointerId !== e.pointerId) return;
+    e.stopPropagation();
+    dragBlocoRef.current = null;
+  }, []);
+
   const restaurarConfig = useCallback(() => {
     motorRef.current?.restaurarConfiguracoesPadrao();
   }, []);
 
-  // Enter / Space inicia da tela título (exceto quando Configurações está aberto)
+  // Enter / Space inicia da tela título (exceto quando Configurações ou Editor HUD está aberto)
   useEffect(() => {
-    if (hud.estado !== 'title' || configAberto) return;
+    if (hud.estado !== 'title' || configAberto || modoEdicaoHud) return;
     const onKey = (e: KeyboardEvent) => {
       if (e.code === 'Enter' || e.code === 'Space') {
         e.preventDefault();
@@ -156,26 +236,115 @@ export default function App() {
     };
     window.addEventListener('keydown', onKey);
     return () => window.removeEventListener('keydown', onKey);
-  }, [hud.estado, mostrarToque, configAberto]);
+  }, [hud.estado, mostrarToque, configAberto, modoEdicaoHud]);
 
-  // Escape fecha Configurações antes de afetar pausa/jogo e bloqueia atalhos de gameplay
+  // Escape fecha Editor HUD / Configurações antes de afetar pausa/jogo e bloqueia atalhos de gameplay
   useEffect(() => {
-    motorRef.current?.definirPainelConfigAberto(configAberto);
-    if (!configAberto) return;
+    motorRef.current?.definirPainelConfigAberto(configAberto || modoEdicaoHud);
+    if (!configAberto && !modoEdicaoHud) return;
     const onKey = (e: KeyboardEvent) => {
       if (e.code === 'Escape') {
         e.stopPropagation();
         e.preventDefault();
-        setConfigAberto(false);
+        if (modoEdicaoHud) {
+          fecharEditorHud();
+        } else {
+          setConfigAberto(false);
+        }
       }
     };
     window.addEventListener('keydown', onKey, true);
     return () => window.removeEventListener('keydown', onKey, true);
-  }, [configAberto]);
+  }, [configAberto, modoEdicaoHud, fecharEditorHud]);
 
   const calorAtivo = hud.calorPercentual > 0;
   const vidaCritica = hud.vida <= 20;
   const corReticuloBase = CORES_RETICULO_HEX[hud.config.corReticulo];
+  const cfgHud = hud.config;
+  const previaHudAtiva =
+    modoEdicaoHud || (configAberto && (hud.estado === 'paused' || abaConfig === 'hud'));
+  const exibirHud = hud.estado === 'playing' || previaHudAtiva;
+  const somentePreviaHud = previaHudAtiva && !modoEdicaoHud;
+  const margemHudPx = 12 + cfgHud.hudMargemSegura;
+  const safeTop = `calc(env(safe-area-inset-top, 0px) + ${margemHudPx}px)`;
+  const safeBottom = `calc(env(safe-area-inset-bottom, 0px) + ${margemHudPx}px)`;
+  const safeLeft = `calc(env(safe-area-inset-left, 0px) + ${margemHudPx}px)`;
+  const safeRight = `calc(env(safe-area-inset-right, 0px) + ${margemHudPx}px)`;
+  const utilitariosVisiveis = cfgHud.hudMostrarUtilitarios || (hud.estado === 'playing' && mostrarToque);
+  const topoDirBaseOffset = cfgHud.hudMostrarUtilitarios || cfgHud.mostrarFps ? 48 : 0;
+
+  const offVida = cfgHud.hudOffsets.vida;
+  const offCalor = cfgHud.hudOffsets.calor;
+  const offArma = cfgHud.hudOffsets.arma;
+
+  const styleVida: React.CSSProperties = {
+    opacity: cfgHud.hudOpacidade,
+    transform: `translate(${offVida.x}px, ${offVida.y}px) scale(${cfgHud.hudEscala})`,
+    transformOrigin:
+      cfgHud.hudPosicaoVida === 'base_esq'
+        ? 'bottom left'
+        : cfgHud.hudPosicaoVida === 'topo_dir'
+          ? 'top right'
+          : 'top left',
+    top:
+      cfgHud.hudPosicaoVida === 'base_esq'
+        ? undefined
+        : cfgHud.hudPosicaoVida === 'topo_dir'
+          ? `calc(env(safe-area-inset-top, 0px) + ${margemHudPx + topoDirBaseOffset}px)`
+          : safeTop,
+    bottom: cfgHud.hudPosicaoVida === 'base_esq' ? safeBottom : undefined,
+    left: cfgHud.hudPosicaoVida === 'topo_dir' ? undefined : safeLeft,
+    right: cfgHud.hudPosicaoVida === 'topo_dir' ? safeRight : undefined,
+  };
+
+  const styleCalor: React.CSSProperties = {
+    opacity: cfgHud.hudOpacidade,
+    transform:
+      cfgHud.hudPosicaoCalor === 'acima_mira'
+        ? `translate(calc(-50% + ${offCalor.x}px), ${offCalor.y}px) scale(${cfgHud.hudEscala})`
+        : `translate(calc(-50% + ${offCalor.x}px), ${offCalor.y}px) scale(${cfgHud.hudEscala})`,
+    transformOrigin: cfgHud.hudPosicaoCalor === 'topo_centro' ? 'top center' : 'bottom center',
+    left: '50%',
+    top:
+      cfgHud.hudPosicaoCalor === 'topo_centro'
+        ? safeTop
+        : cfgHud.hudPosicaoCalor === 'acima_mira'
+          ? 'calc(50% - 110px)'
+          : undefined,
+    bottom: cfgHud.hudPosicaoCalor === 'base_centro' ? safeBottom : undefined,
+  };
+
+  const topoDirArmaExtra =
+    cfgHud.hudPosicaoArma === 'topo_dir'
+      ? topoDirBaseOffset +
+        (cfgHud.hudPosicaoVida === 'topo_dir' && (cfgHud.hudMostrarVida || cfgHud.hudMostrarAbates)
+          ? Math.round(98 * cfgHud.hudEscala)
+          : 0)
+      : 0;
+
+  const styleArma: React.CSSProperties = {
+    opacity: cfgHud.hudOpacidade,
+    transform: `translate(${offArma.x}px, ${offArma.y}px) scale(${cfgHud.hudEscala})`,
+    transformOrigin:
+      cfgHud.hudPosicaoArma === 'base_esq'
+        ? 'bottom left'
+        : cfgHud.hudPosicaoArma === 'topo_dir'
+          ? 'top right'
+          : 'bottom right',
+    top:
+      cfgHud.hudPosicaoArma === 'topo_dir'
+        ? `calc(env(safe-area-inset-top, 0px) + ${margemHudPx + topoDirArmaExtra}px)`
+        : undefined,
+    bottom: cfgHud.hudPosicaoArma === 'topo_dir' ? undefined : safeBottom,
+    left: cfgHud.hudPosicaoArma === 'base_esq' ? safeLeft : undefined,
+    right: cfgHud.hudPosicaoArma === 'base_esq' ? undefined : safeRight,
+  };
+
+  const styleUtilitarios: React.CSSProperties = {
+    top: safeTop,
+    right: safeRight,
+    opacity: cfgHud.hudOpacidade,
+  };
 
   return (
     <div className="relative h-full w-full overflow-hidden bg-[#0b0708]">
@@ -214,7 +383,7 @@ export default function App() {
       )}
 
       {/* TELA TÍTULO */}
-      {hud.estado === 'title' && (
+      {hud.estado === 'title' && !previaHudAtiva && (
         <div
           className="pointer-events-none fixed inset-0 z-30 flex flex-col justify-between p-6 sm:p-10"
           style={{
@@ -297,11 +466,11 @@ export default function App() {
         </div>
       )}
 
-      {/* HUD ATIVO (<= 3 grupos nas bordas, centro >= 85% livre) */}
-      {hud.estado === 'playing' && (
-        <div className="pointer-events-none fixed inset-0 z-20">
+      {/* HUD ATIVO E PRÉVIA AO VIVO */}
+      {exibirHud && (
+        <div className="pointer-events-none fixed inset-0 z-20" data-testid="hud-root">
           {/* Luneta telescópica SR-20 "Alvorecer" em ADS (atrás dos clusters do HUD) */}
-          {hud.lunetaAtiva && (
+          {hud.estado === 'playing' && hud.lunetaAtiva && (
             <div
               className="pointer-events-none fixed inset-0 z-0 flex items-center justify-center"
               data-testid="sniper-scope"
@@ -334,249 +503,322 @@ export default function App() {
             </div>
           )}
 
-          {/* Cluster superior esquerdo: VIDA + ABATES */}
-          <div className="absolute top-3 left-3 z-10 flex flex-col gap-2 sm:top-4 sm:left-5">
+          {/* Cluster VIDA + ABATES */}
+          {(cfgHud.hudMostrarVida || cfgHud.hudMostrarAbates) && (
             <div
-              className={`industrial-clip-sm relative border px-3 py-2 transition-colors sm:min-w-[184px] ${
-                hud.flashDano > 0.15
-                  ? 'border-red-300 bg-[#3a090b]/92'
-                  : 'border-red-500/40 bg-[#12090b]/85'
+              onPointerDown={(e) => iniciarDragBloco('vida', e)}
+              onPointerMove={moverDragBloco}
+              onPointerUp={encerrarDragBloco}
+              onPointerCancel={encerrarDragBloco}
+              style={styleVida}
+              data-testid="hud-cluster-vida"
+              data-position={cfgHud.hudPosicaoVida}
+              className={`absolute z-10 flex flex-col gap-2 ${
+                modoEdicaoHud
+                  ? 'pointer-events-auto cursor-grab rounded border-2 border-dashed border-amber-300 p-1 touch-none active:cursor-grabbing'
+                  : ''
               }`}
-              style={{
-                transform: hud.flashDano > 0.08 ? `translateX(${Math.round(hud.flashDano * 4)}px)` : undefined,
-              }}
             >
-              <div className="flex items-baseline justify-between gap-3">
-                <span className="font-mono text-[10px] font-bold tracking-[0.2em] text-red-300/85 uppercase">
-                  Vida
+              {modoEdicaoHud && (
+                <span className="pointer-events-none absolute -top-5 left-0 whitespace-nowrap bg-[#14090c]/95 px-1.5 py-0.5 font-mono text-[9px] font-bold tracking-wider text-amber-300 uppercase">
+                  Vida / Abates
                 </span>
-                <span
-                  data-testid="hud-hp"
-                  className={`font-mono text-2xl leading-none font-bold tabular-nums sm:text-3xl ${
-                    hud.flashDano > 0.25
-                      ? 'text-white'
-                      : vidaCritica
-                        ? 'text-red-400'
-                        : 'text-stone-100'
-                  }`}
-                >
-                  {hud.vida}
-                </span>
-              </div>
-              <div className="relative mt-1.5 h-2 w-full overflow-hidden bg-black/70">
-                <div
-                  className="absolute inset-y-0 left-0 bg-amber-300/80 transition-[width] duration-150"
-                  style={{ width: `${Math.max(0, Math.min(100, (vidaGhost / CONFIG.vidaMaxima) * 100))}%` }}
-                />
-                <div
-                  className="absolute inset-y-0 left-0 bg-red-500 transition-[width] duration-75"
-                  style={{ width: `${Math.max(0, Math.min(100, (hud.vida / CONFIG.vidaMaxima) * 100))}%` }}
-                />
-              </div>
+              )}
 
-              {hud.config.mostrarDanoFlutuante && hud.flashDano > 0.1 && (
+              {cfgHud.hudMostrarVida && (
                 <div
-                  className="pointer-events-none absolute -right-12 top-1/2 -translate-y-1/2 font-mono text-sm font-bold text-red-300 tabular-nums hud-text-shadow"
+                  className={`industrial-clip-sm relative border px-3 py-2 transition-colors sm:min-w-[184px] ${
+                    hud.flashDano > 0.15
+                      ? 'border-red-300 bg-[#3a090b]/92'
+                      : 'border-red-500/40 bg-[#12090b]/85'
+                  }`}
                   style={{
-                    opacity: Math.min(1, hud.flashDano * 1.4),
-                    transform: `translateY(${Math.round((hud.flashDano - 1) * 14)}px)`,
+                    transform: hud.flashDano > 0.08 ? `translateX(${Math.round(hud.flashDano * 4)}px)` : undefined,
                   }}
                 >
-                  -{CONFIG.danoInimigo}
+                  <div className="flex items-baseline justify-between gap-3">
+                    <span className="font-mono text-[10px] font-bold tracking-[0.2em] text-red-300/85 uppercase">
+                      Vida
+                    </span>
+                    <span
+                      data-testid="hud-hp"
+                      className={`font-mono text-2xl leading-none font-bold tabular-nums sm:text-3xl ${
+                        hud.flashDano > 0.25
+                          ? 'text-white'
+                          : vidaCritica
+                            ? 'text-red-400'
+                            : 'text-stone-100'
+                      }`}
+                    >
+                      {hud.vida}
+                    </span>
+                  </div>
+                  <div className="relative mt-1.5 h-2 w-full overflow-hidden bg-black/70">
+                    <div
+                      className="absolute inset-y-0 left-0 bg-amber-300/80 transition-[width] duration-150"
+                      style={{ width: `${Math.max(0, Math.min(100, (vidaGhost / CONFIG.vidaMaxima) * 100))}%` }}
+                    />
+                    <div
+                      className="absolute inset-y-0 left-0 bg-red-500 transition-[width] duration-75"
+                      style={{ width: `${Math.max(0, Math.min(100, (hud.vida / CONFIG.vidaMaxima) * 100))}%` }}
+                    />
+                  </div>
+
+                  {hud.estado === 'playing' && hud.config.mostrarDanoFlutuante && hud.flashDano > 0.1 && (
+                    <div
+                      className="pointer-events-none absolute -right-12 top-1/2 -translate-y-1/2 font-mono text-sm font-bold text-red-300 tabular-nums hud-text-shadow"
+                      style={{
+                        opacity: Math.min(1, hud.flashDano * 1.4),
+                        transform: `translateY(${Math.round((hud.flashDano - 1) * 14)}px)`,
+                      }}
+                    >
+                      -{CONFIG.danoInimigo}
+                    </div>
+                  )}
+                </div>
+              )}
+
+              {cfgHud.hudMostrarAbates && (
+                <div className="flex items-baseline gap-2 pl-1 hud-text-shadow">
+                  <span className="font-mono text-[10px] font-bold tracking-[0.2em] text-stone-300/80 uppercase">
+                    Abates
+                  </span>
+                  <span data-testid="hud-kills" className="font-mono text-xl font-bold text-stone-100 tabular-nums">
+                    {hud.abates}/{hud.abatesMeta}
+                  </span>
                 </div>
               )}
             </div>
+          )}
 
-            <div className="flex items-baseline gap-2 pl-1 hud-text-shadow">
-              <span className="font-mono text-[10px] font-bold tracking-[0.2em] text-stone-300/80 uppercase">
-                Abates
-              </span>
-              <span data-testid="hud-kills" className="font-mono text-xl font-bold text-stone-100 tabular-nums">
-                {hud.abates}/{hud.abatesMeta}
-              </span>
-            </div>
-          </div>
-
-          {/* Cluster superior central: CALOR (sistema de recompensa por movimento) */}
-          <div className="absolute top-3 left-1/2 z-10 flex -translate-x-1/2 flex-col items-center gap-1.5 sm:top-4">
+          {/* Cluster CALOR (sistema de recompensa por movimento) */}
+          {cfgHud.hudMostrarCalor && (
             <div
-              className={`industrial-clip-sm border px-3 py-1.5 transition-colors ${
-                hud.criticoCalorFlash > 0.15
-                  ? 'border-amber-200 bg-[#3a1f0a]/92'
-                  : calorAtivo
-                    ? 'border-amber-400/70 bg-[#1e0c0a]/88'
-                    : 'border-red-500/30 bg-[#12090b]/78'
+              onPointerDown={(e) => iniciarDragBloco('calor', e)}
+              onPointerMove={moverDragBloco}
+              onPointerUp={encerrarDragBloco}
+              onPointerCancel={encerrarDragBloco}
+              style={styleCalor}
+              data-testid="hud-cluster-calor"
+              data-position={cfgHud.hudPosicaoCalor}
+              className={`absolute z-10 flex flex-col items-center gap-1.5 ${
+                modoEdicaoHud
+                  ? 'pointer-events-auto cursor-grab rounded border-2 border-dashed border-amber-300 p-1 touch-none active:cursor-grabbing'
+                  : ''
               }`}
-              style={{
-                transform: hud.criticoCalorFlash > 0.08 ? `scale(${1 + hud.criticoCalorFlash * 0.08})` : undefined,
-              }}
             >
-              <div className="flex items-center justify-between gap-3">
-                <span className="font-mono text-[10px] font-bold tracking-[0.22em] text-amber-300/90 uppercase">
+              {modoEdicaoHud && (
+                <span className="pointer-events-none absolute -top-5 left-1/2 -translate-x-1/2 whitespace-nowrap bg-[#14090c]/95 px-1.5 py-0.5 font-mono text-[9px] font-bold tracking-wider text-amber-300 uppercase">
                   Calor
                 </span>
-                <span
-                  data-testid="hud-heat"
-                  className={`font-mono text-base leading-none font-bold tabular-nums ${
-                    hud.criticoCalorFlash > 0.2
-                      ? 'text-amber-100'
-                      : calorAtivo
-                        ? 'text-amber-300'
-                        : 'text-stone-300'
-                  }`}
-                >
-                  +{hud.calorPercentual}%
-                </span>
-                <span
-                  className={`font-mono text-[10px] tabular-nums ${
-                    hud.criticoCalorFlash > 0.15 ? 'font-bold text-amber-200' : 'text-stone-400'
-                  }`}
-                >
-                  {hud.armaProjeteis > 1
-                    ? `${hud.armaProjeteis}×${Math.round(hud.danoAtual / hud.armaProjeteis)} (${hud.danoAtual})`
-                    : `${hud.danoAtual} DANO`}
-                </span>
-              </div>
-              <div className="mt-1 flex gap-1">
-                {[0, 1, 2, 3, 4].map((idx) => (
-                  <div
-                    key={idx}
-                    className={`h-1.5 w-6 transition-colors ${
-                      idx < hud.calorNiveis
-                        ? hud.criticoCalorFlash > 0.2 || idx >= 4
-                          ? 'bg-amber-300'
-                          : 'bg-red-500'
-                        : 'bg-white/12'
+              )}
+
+              <div
+                className={`industrial-clip-sm border px-3 py-1.5 transition-colors ${
+                  hud.criticoCalorFlash > 0.15
+                    ? 'border-amber-200 bg-[#3a1f0a]/92'
+                    : calorAtivo
+                      ? 'border-amber-400/70 bg-[#1e0c0a]/88'
+                      : 'border-red-500/30 bg-[#12090b]/78'
+                }`}
+                style={{
+                  transform: hud.criticoCalorFlash > 0.08 ? `scale(${1 + hud.criticoCalorFlash * 0.08})` : undefined,
+                }}
+              >
+                <div className="flex items-center justify-between gap-3">
+                  <span className="font-mono text-[10px] font-bold tracking-[0.22em] text-amber-300/90 uppercase">
+                    Calor
+                  </span>
+                  <span
+                    data-testid="hud-heat"
+                    className={`font-mono text-base leading-none font-bold tabular-nums ${
+                      hud.criticoCalorFlash > 0.2
+                        ? 'text-amber-100'
+                        : calorAtivo
+                          ? 'text-amber-300'
+                          : 'text-stone-300'
                     }`}
-                  />
-                ))}
+                  >
+                    +{hud.calorPercentual}%
+                  </span>
+                  <span
+                    className={`font-mono text-[10px] tabular-nums ${
+                      hud.criticoCalorFlash > 0.15 ? 'font-bold text-amber-200' : 'text-stone-400'
+                    }`}
+                  >
+                    {hud.armaProjeteis > 1
+                      ? `${hud.armaProjeteis}×${Math.round(hud.danoAtual / hud.armaProjeteis)} (${hud.danoAtual})`
+                      : `${hud.danoAtual} DANO`}
+                  </span>
+                </div>
+                <div className="mt-1 flex gap-1">
+                  {[0, 1, 2, 3, 4].map((idx) => (
+                    <div
+                      key={idx}
+                      className={`h-1.5 w-6 transition-colors ${
+                        idx < hud.calorNiveis
+                          ? hud.criticoCalorFlash > 0.2 || idx >= 4
+                            ? 'bg-amber-300'
+                            : 'bg-red-500'
+                          : 'bg-white/12'
+                      }`}
+                    />
+                  ))}
+                </div>
+                {calorAtivo && (
+                  <div className="mt-1 h-[3px] w-full overflow-hidden bg-black/70">
+                    <div
+                      className="h-full bg-red-400/85"
+                      style={{
+                        width: `${Math.max(0, Math.round((1 - hud.calorProgressoDecaimento) * 100))}%`,
+                      }}
+                    />
+                  </div>
+                )}
               </div>
-              {calorAtivo && (
-                <div className="mt-1 h-[3px] w-full overflow-hidden bg-black/70">
-                  <div
-                    className="h-full bg-red-400/85"
-                    style={{
-                      width: `${Math.max(0, Math.round((1 - hud.calorProgressoDecaimento) * 100))}%`,
-                    }}
-                  />
+
+              {hud.estado === 'playing' && hud.criticoCalorFlash > 0.1 && hud.ultimoEventoCalor && (
+                <div
+                  data-testid="hud-crit-callout"
+                  className="industrial-clip-sm border border-amber-300/80 bg-[#2b1407]/90 px-2.5 py-0.5 font-mono text-[10px] font-bold tracking-[0.18em] text-amber-200 uppercase"
+                  style={{
+                    opacity: Math.min(1, hud.criticoCalorFlash * 1.45),
+                    transform: `translateY(${Math.round((1 - hud.criticoCalorFlash) * -6)}px)`,
+                  }}
+                >
+                  {hud.ultimoEventoCalor}
                 </div>
               )}
             </div>
-
-            {hud.criticoCalorFlash > 0.1 && hud.ultimoEventoCalor && (
-              <div
-                data-testid="hud-crit-callout"
-                className="industrial-clip-sm border border-amber-300/80 bg-[#2b1407]/90 px-2.5 py-0.5 font-mono text-[10px] font-bold tracking-[0.18em] text-amber-200 uppercase"
-                style={{
-                  opacity: Math.min(1, hud.criticoCalorFlash * 1.45),
-                  transform: `translateY(${Math.round((1 - hud.criticoCalorFlash) * -6)}px)`,
-                }}
-              >
-                {hud.ultimoEventoCalor}
-              </div>
-            )}
-          </div>
+          )}
 
           {/* Cluster superior direito: FPS + Botões utilitários */}
-          <div className="pointer-events-auto absolute top-3 right-3 z-10 flex items-center gap-1.5 sm:top-4 sm:right-5">
-            {hud.config.mostrarFps && (
-              <div
-                data-testid="hud-fps"
-                className="mr-1 font-mono text-xs font-bold tracking-wider text-stone-200/90 tabular-nums hud-text-shadow"
-              >
-                {hud.fps} FPS
-              </div>
-            )}
-
-            <button
-              type="button"
-              tabIndex={-1}
-              aria-label={hud.miraAssistida ? 'Desativar mira assistida' : 'Ativar mira assistida'}
-              title={hud.miraAssistida ? 'Mira assistida: LIGADA [K]' : 'Mira assistida: DESLIGADA [K]'}
-              onClick={(e) => {
-                e.currentTarget.blur();
-                motorRef.current?.alternarMiraAssistida();
-              }}
-              className={`flex h-9 w-9 items-center justify-center border ${
-                hud.miraAssistida
-                  ? 'border-amber-400/75 bg-amber-500/20 text-amber-200'
-                  : 'border-red-500/35 bg-[#12090b]/85 text-stone-400'
+          {(utilitariosVisiveis || cfgHud.mostrarFps) && (
+            <div
+              style={styleUtilitarios}
+              className={`absolute z-10 flex items-center gap-1.5 ${
+                somentePreviaHud || modoEdicaoHud ? 'pointer-events-none' : 'pointer-events-auto'
               }`}
             >
-              <Crosshair className="h-4 w-4" />
-            </button>
+              {cfgHud.mostrarFps && (
+                <div
+                  data-testid="hud-fps"
+                  className="mr-1 font-mono text-xs font-bold tracking-wider text-stone-200/90 tabular-nums hud-text-shadow"
+                >
+                  {hud.fps} FPS
+                </div>
+              )}
 
-            <button
-              type="button"
-              tabIndex={-1}
-              aria-label={mostrarToque ? 'Ocultar controles de toque' : 'Mostrar controles de toque'}
-              title="Controles de toque"
-              onClick={(e) => {
-                e.currentTarget.blur();
-                atualizarConfig('controlesToqueAuto', mostrarToque ? 'oculto' : 'sempre');
-              }}
-              className={`flex h-9 w-9 items-center justify-center border ${
-                mostrarToque
-                  ? 'border-red-400/75 bg-red-600/25 text-red-100'
-                  : 'border-red-500/35 bg-[#12090b]/85 text-stone-300'
-              }`}
-            >
-              <Gamepad2 className="h-4 w-4" />
-            </button>
+              {cfgHud.hudMostrarUtilitarios && (
+                <>
+                  <button
+                    type="button"
+                    tabIndex={-1}
+                    aria-label={hud.miraAssistida ? 'Desativar mira assistida' : 'Ativar mira assistida'}
+                    title={hud.miraAssistida ? 'Mira assistida: LIGADA [K]' : 'Mira assistida: DESLIGADA [K]'}
+                    onClick={(e) => {
+                      e.currentTarget.blur();
+                      motorRef.current?.alternarMiraAssistida();
+                    }}
+                    className={`flex h-9 w-9 items-center justify-center border ${
+                      hud.miraAssistida
+                        ? 'border-amber-400/75 bg-amber-500/20 text-amber-200'
+                        : 'border-red-500/35 bg-[#12090b]/85 text-stone-400'
+                    }`}
+                  >
+                    <Crosshair className="h-4 w-4" />
+                  </button>
 
-            <button
-              type="button"
-              tabIndex={-1}
-              aria-label={hud.mutado ? 'Ativar som' : 'Silenciar som'}
-              title="Som [M]"
-              onClick={(e) => {
-                e.currentTarget.blur();
-                motorRef.current?.alternarMudo();
-              }}
-              className="flex h-9 w-9 items-center justify-center border border-red-500/35 bg-[#12090b]/85 text-stone-200 hover:border-red-400"
-            >
-              {hud.mutado ? <VolumeX className="h-4 w-4" /> : <Volume2 className="h-4 w-4" />}
-            </button>
+                  <button
+                    type="button"
+                    tabIndex={-1}
+                    aria-label={mostrarToque ? 'Ocultar controles de toque' : 'Mostrar controles de toque'}
+                    title="Controles de toque"
+                    onClick={(e) => {
+                      e.currentTarget.blur();
+                      atualizarConfig('controlesToqueAuto', mostrarToque ? 'oculto' : 'sempre');
+                    }}
+                    className={`flex h-9 w-9 items-center justify-center border ${
+                      mostrarToque
+                        ? 'border-red-400/75 bg-red-600/25 text-red-100'
+                        : 'border-red-500/35 bg-[#12090b]/85 text-stone-300'
+                    }`}
+                  >
+                    <Gamepad2 className="h-4 w-4" />
+                  </button>
 
-            <button
-              type="button"
-              tabIndex={-1}
-              aria-label="Abrir configurações"
-              title="Configurações"
-              onClick={abrirConfiguracoes}
-              className="flex h-9 w-9 items-center justify-center border border-red-500/35 bg-[#12090b]/85 text-stone-200 hover:border-amber-300"
-            >
-              <Settings className="h-4 w-4" />
-            </button>
+                  <button
+                    type="button"
+                    tabIndex={-1}
+                    aria-label={hud.mutado ? 'Ativar som' : 'Silenciar som'}
+                    title="Som [M]"
+                    onClick={(e) => {
+                      e.currentTarget.blur();
+                      motorRef.current?.alternarMudo();
+                    }}
+                    className="flex h-9 w-9 items-center justify-center border border-red-500/35 bg-[#12090b]/85 text-stone-200 hover:border-red-400"
+                  >
+                    {hud.mutado ? <VolumeX className="h-4 w-4" /> : <Volume2 className="h-4 w-4" />}
+                  </button>
 
-            <button
-              type="button"
-              tabIndex={-1}
-              aria-label="Reiniciar partida"
-              title="Reiniciar [R]"
-              onClick={(e) => {
-                e.currentTarget.blur();
-                motorRef.current?.iniciarPartida(!mostrarToque);
-              }}
-              className="flex h-9 w-9 items-center justify-center border border-red-500/35 bg-[#12090b]/85 text-stone-200 hover:border-red-400"
-            >
-              <RotateCcw className="h-4 w-4" />
-            </button>
+                  <button
+                    type="button"
+                    tabIndex={-1}
+                    aria-label="Abrir configurações"
+                    title="Configurações"
+                    onClick={abrirConfiguracoes}
+                    className="flex h-9 w-9 items-center justify-center border border-red-500/35 bg-[#12090b]/85 text-stone-200 hover:border-amber-300"
+                  >
+                    <Settings className="h-4 w-4" />
+                  </button>
 
-            <button
-              type="button"
-              tabIndex={-1}
-              aria-label="Pausar jogo"
-              title="Pausar [P]"
-              onClick={(e) => {
-                e.currentTarget.blur();
-                motorRef.current?.pausar();
-              }}
-              className="flex h-9 w-9 items-center justify-center border border-red-500/35 bg-[#12090b]/85 text-stone-200 hover:border-red-400"
-            >
-              <Pause className="h-4 w-4" />
-            </button>
-          </div>
+                  <button
+                    type="button"
+                    tabIndex={-1}
+                    aria-label="Reiniciar partida"
+                    title="Reiniciar [R]"
+                    onClick={(e) => {
+                      e.currentTarget.blur();
+                      motorRef.current?.iniciarPartida(!mostrarToque);
+                    }}
+                    className="flex h-9 w-9 items-center justify-center border border-red-500/35 bg-[#12090b]/85 text-stone-200 hover:border-red-400"
+                  >
+                    <RotateCcw className="h-4 w-4" />
+                  </button>
+
+                  <button
+                    type="button"
+                    tabIndex={-1}
+                    aria-label="Pausar jogo"
+                    title="Pausar [P]"
+                    onClick={(e) => {
+                      e.currentTarget.blur();
+                      motorRef.current?.pausar();
+                    }}
+                    className="flex h-9 w-9 items-center justify-center border border-red-500/35 bg-[#12090b]/85 text-stone-200 hover:border-red-400"
+                  >
+                    <Pause className="h-4 w-4" />
+                  </button>
+                </>
+              )}
+
+              {!cfgHud.hudMostrarUtilitarios && hud.estado === 'playing' && mostrarToque && (
+                <button
+                  type="button"
+                  tabIndex={-1}
+                  aria-label="Pausar jogo"
+                  title="Pausar"
+                  onClick={(e) => {
+                    e.currentTarget.blur();
+                    motorRef.current?.pausar();
+                  }}
+                  className="flex h-9 w-9 items-center justify-center border border-red-500/45 bg-[#12090b]/85 text-stone-200 hover:border-amber-300"
+                >
+                  <Pause className="h-4 w-4" />
+                </button>
+              )}
+            </div>
+          )}
 
           {/* Retículo central dinâmico + indicador direcional de dano + burst crítico de Calor */}
           {!hud.lunetaAtiva && (
@@ -748,7 +990,7 @@ export default function App() {
               )}
             </svg>
 
-            {hud.alvoNaMira !== 'nenhum' && hud.alvoNaMiraNome && (
+            {cfgHud.hudMostrarAlvoNome && hud.alvoNaMira !== 'nenhum' && hud.alvoNaMiraNome && (
               <div
                 data-testid="hud-target-name"
                 className={`mt-1 text-center font-mono text-[9px] font-bold tracking-[0.2em] uppercase hud-text-shadow ${
@@ -761,12 +1003,31 @@ export default function App() {
           </div>
           )}
 
-          {/* Barra compacta do Arsenal (desktop; no mobile usa botão rápido ARMA) */}
-          {!mostrarToque && (
+          {/* Barra compacta do Arsenal (desktop/TV; configurável também no celular) */}
+          {cfgHud.hudMostrarArma && (!mostrarToque || modoEdicaoHud) && (
             <div
+              onPointerDown={(e) => iniciarDragBloco('arma', e)}
+              onPointerMove={moverDragBloco}
+              onPointerUp={encerrarDragBloco}
+              onPointerCancel={encerrarDragBloco}
+              style={styleArma}
               data-testid="hud-weapon-bar"
-              className="pointer-events-auto absolute right-5 bottom-4 z-10 flex flex-col items-end gap-1.5"
+              data-position={cfgHud.hudPosicaoArma}
+              className={`absolute z-10 flex flex-col gap-1.5 ${
+                cfgHud.hudPosicaoArma === 'base_esq' ? 'items-start' : 'items-end'
+              } ${
+                somentePreviaHud ? 'pointer-events-none' : 'pointer-events-auto'
+              } ${
+                modoEdicaoHud
+                  ? 'cursor-grab rounded border-2 border-dashed border-amber-300 p-1 touch-none active:cursor-grabbing'
+                  : ''
+              }`}
             >
+              {modoEdicaoHud && (
+                <span className="pointer-events-none absolute -top-5 right-0 whitespace-nowrap bg-[#14090c]/95 px-1.5 py-0.5 font-mono text-[9px] font-bold tracking-wider text-amber-300 uppercase">
+                  Barra de Arma
+                </span>
+              )}
               <div className="industrial-clip-sm flex items-baseline gap-2 border border-red-500/30 bg-[#12090b]/84 px-2.5 py-0.5 hud-text-shadow">
                 <span className="font-mono text-[10px] font-bold tracking-[0.2em] text-red-300/90 uppercase">
                   {hud.armaCategoria}
@@ -789,10 +1050,13 @@ export default function App() {
                       aria-label={`Equipar ${arma.codigo} ${arma.nome}`}
                       aria-pressed={ativa}
                       onClick={(e) => {
+                        if (modoEdicaoHud || somentePreviaHud) return;
                         e.currentTarget.blur();
                         motorRef.current?.selecionarArma(arma.id);
                       }}
                       className={`industrial-clip-sm border px-2.5 py-1 font-mono text-[10px] font-bold tracking-wider uppercase transition-colors ${
+                        modoEdicaoHud ? 'pointer-events-none' : ''
+                      } ${
                         ativa
                           ? 'border-amber-300/90 bg-red-600/85 text-white'
                           : 'border-red-500/35 bg-[#12090b]/82 text-stone-400 hover:border-red-400/70 hover:text-stone-100'
@@ -806,7 +1070,7 @@ export default function App() {
             </div>
           )}
 
-          {/* Controles de toque horizontais (auto no celular / alternável no desktop) */}
+          {/* Controles de toque horizontais personalizáveis */}
           {mostrarToque && (
             <ControlesToque
               controlesRef={controlesRef}
@@ -815,13 +1079,52 @@ export default function App() {
               mirandoAds={hud.mirandoAds}
               armaCodigo={hud.armaCodigo}
               onTrocarArma={() => motorRef.current?.ciclarArma(1)}
+              escala={cfgHud.toqueEscala}
+              opacidade={cfgHud.toqueOpacidade}
+              margemPx={cfgHud.toqueMargemBorda}
+              inverterLados={cfgHud.toqueInverterLados}
+              mostrarAds={cfgHud.toqueMostrarAds}
+              mostrarDeslize={cfgHud.toqueMostrarDeslize}
+              mostrarTrocaArma={cfgHud.toqueMostrarTrocaArma}
+              offsetAnalogico={cfgHud.hudOffsets.analogico}
+              offsetAcoes={cfgHud.hudOffsets.acoes_toque}
+              modoEdicao={modoEdicaoHud}
+              somentePrevia={somentePreviaHud}
+              onArrastarBloco={atualizarOffsetHud}
             />
           )}
         </div>
       )}
 
+      {/* BARRA FLUTUANTE DO EDITOR DE LAYOUT DO HUD */}
+      {modoEdicaoHud && (
+        <div
+          className="pointer-events-auto fixed top-1/2 left-1/2 z-50 flex -translate-x-1/2 translate-y-12 flex-wrap items-center justify-center gap-2 border border-amber-300/80 bg-[#14090c]/95 px-4 py-2.5 shadow-[0_12px_32px_rgba(0,0,0,0.75)]"
+          data-testid="hud-editor-bar"
+        >
+          <span className="font-mono text-[10px] font-bold tracking-[0.14em] text-amber-200 uppercase">
+            Arraste os blocos com mouse ou toque
+          </span>
+          <button
+            type="button"
+            onClick={zerarOffsetsHud}
+            className="industrial-clip-sm border border-stone-600 bg-stone-900 px-3 py-1 font-mono text-[10px] font-bold tracking-[0.12em] text-stone-200 uppercase hover:border-amber-300 hover:text-amber-200"
+          >
+            Zerar Posições
+          </button>
+          <button
+            type="button"
+            onClick={fecharEditorHud}
+            data-testid="close-hud-editor"
+            className="industrial-clip-sm border border-red-400 bg-red-600 px-3.5 py-1 font-mono text-[10px] font-bold tracking-[0.14em] text-white uppercase hover:bg-red-500"
+          >
+            Concluir Layout
+          </button>
+        </div>
+      )}
+
       {/* MODAL DE PAUSA */}
-      {hud.estado === 'paused' && !configAberto && (
+      {hud.estado === 'paused' && !configAberto && !modoEdicaoHud && (
         <div className="fixed inset-0 z-40 flex items-center justify-center bg-black/72 p-4">
           <div className="industrial-panel industrial-clip w-full max-w-sm p-6 text-center">
             <h2 className="font-display text-3xl font-bold tracking-[0.18em] text-stone-100 uppercase">
@@ -877,8 +1180,13 @@ export default function App() {
         <PainelConfiguracoes
           config={hud.config}
           emPartida={hud.estado === 'paused'}
+          abaInicial={abaConfig}
           onAtualizar={atualizarConfig}
           onAplicarPreset={aplicarPresetGrafico}
+          onAplicarPresetHud={aplicarPresetHud}
+          onRedefinirHud={redefinirHud}
+          onAbrirEditorHud={abrirEditorHud}
+          onAbaMudar={setAbaConfig}
           onRestaurar={restaurarConfig}
           onFechar={() => setConfigAberto(false)}
         />

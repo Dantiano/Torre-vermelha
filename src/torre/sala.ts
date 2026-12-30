@@ -1,7 +1,11 @@
 import * as THREE from 'three';
 import { CONFIG, OBSTACULOS_SALA, CaixaAABB } from './regras';
+import { ConfigTemaSala, TemaSala, obterConfigTemaSala } from './temasSala';
+
+export type { TemaSala };
 
 export interface SalaConstruida {
+  tema: TemaSala;
   grupo: THREE.Group;
   colisoresRaycast: THREE.Object3D[];
   luzElevador: THREE.PointLight;
@@ -116,7 +120,10 @@ function criarTexturaConcreto(maxAniso: number): {
   return { map, bumpMap };
 }
 
-function criarTexturaParedeIndustrial(maxAniso: number): THREE.CanvasTexture {
+function criarTexturaParedeIndustrial(
+  maxAniso: number,
+  temaCfg: ConfigTemaSala = obterConfigTemaSala('b1'),
+): THREE.CanvasTexture {
   const w = 256;
   const h = 256;
   const c = document.createElement('canvas');
@@ -124,25 +131,54 @@ function criarTexturaParedeIndustrial(maxAniso: number): THREE.CanvasTexture {
   c.height = h;
   const ctx = c.getContext('2d')!;
 
-  ctx.fillStyle = '#25272d';
+  ctx.fillStyle = temaCfg.corParedeBase;
   ctx.fillRect(0, 0, w, h);
 
   // Painéis verticais de concreto/aço com linhas de contorno sutil
   for (let x = 0; x < w; x += 64) {
-    ctx.fillStyle = '#2e3038';
+    ctx.fillStyle = temaCfg.corParedePainel;
     ctx.fillRect(x + 4, 4, 56, h - 8);
     ctx.fillStyle = '#17181d';
     ctx.fillRect(x, 0, 4, h);
     ctx.fillRect(x + 60, 0, 4, h);
 
-    // Manchas verticais de ferrugem / chuva industrial
-    ctx.fillStyle = 'rgba(18, 16, 20, 0.25)';
-    ctx.fillRect(x + 12, 0, 8, 90);
-    ctx.fillRect(x + 38, 12, 6, 70);
+    if (temaCfg.id === 'datacenter') {
+      // Grades de ventilação e LEDs de rack em 2D
+      ctx.fillStyle = '#0f1620';
+      for (let ry = 22; ry < h - 92; ry += 22) {
+        ctx.fillRect(x + 12, ry, 40, 12);
+        ctx.fillStyle = ry % 44 === 0 ? '#27aaff' : '#184b73';
+        ctx.fillRect(x + 15, ry + 4, 6, 4);
+        ctx.fillStyle = '#0f1620';
+      }
+    } else if (temaCfg.id === 'arsenal') {
+      // Baias verticais de armário reforçado
+      ctx.strokeStyle = '#171514';
+      ctx.lineWidth = 3;
+      ctx.strokeRect(x + 10, 18, 44, h - 108);
+      ctx.fillStyle = '#474038';
+      ctx.fillRect(x + 16, 42, 32, 8);
+      ctx.fillRect(x + 16, 74, 32, 8);
+      ctx.fillRect(x + 16, 106, 32, 8);
+    } else if (temaCfg.id === 'escritorios') {
+      // Divisórias corporativas / janelas foscas fatiadas
+      ctx.fillStyle = '#3d4c5c';
+      ctx.fillRect(x + 10, 22, 44, 96);
+      ctx.strokeStyle = '#1e232a';
+      ctx.lineWidth = 3;
+      ctx.strokeRect(x + 10, 22, 44, 96);
+      ctx.fillStyle = 'rgba(220, 235, 250, 0.14)';
+      ctx.fillRect(x + 12, 24, 18, 92);
+    } else {
+      // B1 original: manchas verticais de ferrugem / chuva industrial
+      ctx.fillStyle = 'rgba(18, 16, 20, 0.25)';
+      ctx.fillRect(x + 12, 0, 8, 90);
+      ctx.fillRect(x + 38, 12, 6, 70);
+    }
   }
 
-  // Faixa horizontal de alerta diagonal vermelho/preto
-  ctx.fillStyle = '#b9261f';
+  // Faixa horizontal de alerta diagonal temática
+  ctx.fillStyle = temaCfg.corFaixaAlerta;
   ctx.fillRect(0, h - 78, w, 20);
   ctx.fillStyle = '#151519';
   for (let x = -32; x < w + 32; x += 28) {
@@ -230,19 +266,21 @@ function criarTexturaFaixaPerigo(maxAniso: number): THREE.CanvasTexture {
   return tex;
 }
 
-function criarTexturaPlacaElevador(maxAniso: number): THREE.CanvasTexture {
+function criarTexturaPlacaElevador(
+  maxAniso: number,
+  temaCfg: ConfigTemaSala = obterConfigTemaSala('b1'),
+): THREE.CanvasTexture {
   const c = document.createElement('canvas');
   c.width = 512;
   c.height = 128;
   const ctx = c.getContext('2d')!;
-  ctx.fillStyle = '#1d0e10';
+  ctx.fillStyle = temaCfg.corFundoPlaca;
   ctx.fillRect(0, 0, 512, 128);
-  ctx.strokeStyle = '#ff3629';
+  ctx.strokeStyle = temaCfg.corPlacaBorda;
   ctx.lineWidth = 6;
   ctx.strokeRect(8, 8, 496, 112);
 
-  // Texto exato da arte conceitual
-  ctx.fillStyle = '#ff4335';
+  ctx.fillStyle = temaCfg.corPlacaTexto;
   ctx.font = '700 40px sans-serif';
   ctx.textAlign = 'center';
   ctx.textBaseline = 'middle';
@@ -250,7 +288,7 @@ function criarTexturaPlacaElevador(maxAniso: number): THREE.CanvasTexture {
 
   ctx.fillStyle = '#f5cec9';
   ctx.font = '600 20px monospace';
-  ctx.fillText('SETOR B1', 256, 94);
+  ctx.fillText(temaCfg.placaSubtitulo, 256, 94);
 
   const tex = new THREE.CanvasTexture(c);
   tex.colorSpace = THREE.SRGBColorSpace;
@@ -356,7 +394,9 @@ export function construirSala(
   scene: THREE.Scene,
   maxAniso: number,
   isSoftwareGl: boolean,
+  tema: TemaSala = 'b1',
 ): SalaConstruida {
+  const temaCfg = obterConfigTemaSala(tema);
   const grupo = new THREE.Group();
   const colisoresRaycast: THREE.Object3D[] = [];
   const geometrias: THREE.BufferGeometry[] = [];
@@ -368,10 +408,10 @@ export function construirSala(
   const ledsBollard: THREE.MeshStandardMaterial[] = [];
 
   const { map: pisoMap, bumpMap: pisoBump } = criarTexturaConcreto(maxAniso);
-  const paredeMap = criarTexturaParedeIndustrial(maxAniso);
+  const paredeMap = criarTexturaParedeIndustrial(maxAniso, temaCfg);
   const pilarMap = criarTexturaPilarConcreto(maxAniso);
   const perigoMap = criarTexturaFaixaPerigo(maxAniso);
-  const placaElevadorMap = criarTexturaPlacaElevador(maxAniso);
+  const placaElevadorMap = criarTexturaPlacaElevador(maxAniso, temaCfg);
   const portaBlastMap = criarTexturaPortaBlast(maxAniso);
   const coneLuzMap = criarTexturaConeLuz();
   const fumacaMap = criarTexturaFumaca();
@@ -456,16 +496,16 @@ export function construirSala(
   });
 
   const matLuzVermelha = new THREE.MeshStandardMaterial({
-    color: 0x5c0806,
-    emissive: 0xe6120a,
+    color: temaCfg.corEmissivoBase,
+    emissive: temaCfg.corEmissivo,
     emissiveIntensity: 1.25,
     roughness: 0.22,
     metalness: 0.1,
   });
 
   const matLuzQuenteTeto = new THREE.MeshStandardMaterial({
-    color: 0x6e0e0a,
-    emissive: 0xe0160c,
+    color: temaCfg.corEmissivoBase,
+    emissive: temaCfg.corEmissivoSecundario,
     emissiveIntensity: 1.1,
     roughness: 0.25,
   });
@@ -473,7 +513,7 @@ export function construirSala(
   const matPlacaElevador = new THREE.MeshStandardMaterial({
     color: 0xffffff,
     map: placaElevadorMap,
-    emissive: 0xa6100a,
+    emissive: temaCfg.corEmissivo,
     emissiveMap: placaElevadorMap,
     emissiveIntensity: 1.15,
     roughness: 0.35,
@@ -763,6 +803,7 @@ export function construirSala(
       geometrias,
       isSoftwareGl,
       colisoresRaycast,
+      temaCfg.id,
     );
     grupo.add(objGrupo);
   }
@@ -792,9 +833,9 @@ export function construirSala(
     fumacas.push({ mesh: fMesh, baseX: fs.x, baseZ: fs.z, fase: fs.fase, vel: fs.vel, ampX: fs.ampX });
   }
 
-  // Iluminação de alto contraste: ambiente frio-ardósia + foco vermelho saturado
+  // Iluminação de alto contraste: ambiente frio-ardósia + foco temático (máx. 4 PointLights)
   scene.background = new THREE.Color(0x0c0a10);
-  scene.fog = new THREE.FogExp2(0x110c11, 0.025);
+  scene.fog = new THREE.FogExp2(temaCfg.corFog, 0.025);
 
   const hemi = new THREE.HemisphereLight(0x7489ad, 0x2e1216, 0.56);
   scene.add(hemi);
@@ -815,20 +856,20 @@ export function construirSala(
   }
   scene.add(keyLight);
 
-  // Luzes pontuais vermelhas (máx. 4 para manter 60 FPS no S20 FE)
-  const luzElevador = new THREE.PointLight(0xff1a10, 26, 24, 1.35);
+  // 4 luzes pontuais temáticas (mantém 60 FPS no S20 FE)
+  const luzElevador = new THREE.PointLight(temaCfg.corLuzes[0], 26, 24, 1.35);
   luzElevador.position.set(0, 3.8, -12.8);
   scene.add(luzElevador);
 
-  const luzNO = new THREE.PointLight(0xff1c12, 16, 20, 1.45);
+  const luzNO = new THREE.PointLight(temaCfg.corLuzes[1], 16, 20, 1.45);
   luzNO.position.set(-8.2, 4.1, -6.6);
   scene.add(luzNO);
 
-  const luzNL = new THREE.PointLight(0xff1c12, 16, 20, 1.45);
+  const luzNL = new THREE.PointLight(temaCfg.corLuzes[2], 16, 20, 1.45);
   luzNL.position.set(8.2, 4.1, -6.6);
   scene.add(luzNL);
 
-  const luzSul = new THREE.PointLight(0xd11d14, 12, 22, 1.5);
+  const luzSul = new THREE.PointLight(temaCfg.corLuzes[3], 12, 22, 1.5);
   luzSul.position.set(0, 4.8, 9.8);
   scene.add(luzSul);
 
@@ -837,6 +878,7 @@ export function construirSala(
   const luzesSecundarias = [luzNO, luzNL, luzSul];
 
   return {
+    tema: temaCfg.id,
     grupo,
     colisoresRaycast,
     luzElevador,
@@ -901,6 +943,7 @@ function construirObstaculoComposto(
   geometrias: THREE.BufferGeometry[],
   isSoftwareGl: boolean,
   colisoresRaycast: THREE.Object3D[],
+  tema: TemaSala = 'b1',
 ): THREE.Group {
   const w = obs.maxX - obs.minX;
   const d = obs.maxZ - obs.minZ;
@@ -1000,6 +1043,77 @@ function construirObstaculoComposto(
   }
 
   if (obs.tipo === 'caixa') {
+    if (tema === 'datacenter') {
+      // Rack vertical de servidor mantendo exatamente os limites AABB
+      const geoCorpo = new THREE.BoxGeometry(w, h, d);
+      const geoTopo = new THREE.BoxGeometry(w * 0.88, 0.14, d * 0.88);
+      const geoLed = new THREE.BoxGeometry(0.14, h * 0.72, d + 0.05);
+      geometrias.push(geoCorpo, geoTopo, geoLed);
+
+      const corpo = new THREE.Mesh(geoCorpo, mats.matAcoEscuro);
+      corpo.position.y = h / 2;
+      corpo.castShadow = !isSoftwareGl;
+      corpo.receiveShadow = !isSoftwareGl;
+      g.add(corpo);
+      colisoresRaycast.push(corpo);
+
+      const topo = new THREE.Mesh(geoTopo, mats.matCaixaMetal);
+      topo.position.y = h + 0.07;
+      g.add(topo);
+
+      const led = new THREE.Mesh(geoLed, mats.matLuzVermelha);
+      led.position.set(w * 0.24, h * 0.48, 0);
+      g.add(led);
+      return g;
+    }
+
+    if (tema === 'arsenal') {
+      // Armário/crate de munição reforçado com travessas horizontais
+      const geoCorpo = new THREE.BoxGeometry(w, h, d);
+      const geoTrava = new THREE.BoxGeometry(w + 0.08, 0.14, d + 0.08);
+      const geoFaixa = new THREE.BoxGeometry(w * 0.92, 0.18, d + 0.06);
+      geometrias.push(geoCorpo, geoTrava, geoFaixa);
+
+      const corpo = new THREE.Mesh(geoCorpo, mats.matCaixaMetal);
+      corpo.position.y = h / 2;
+      corpo.castShadow = !isSoftwareGl;
+      corpo.receiveShadow = !isSoftwareGl;
+      g.add(corpo);
+      colisoresRaycast.push(corpo);
+
+      const travaInf = new THREE.Mesh(geoTrava, mats.matAcoEscuro);
+      travaInf.position.y = h * 0.22;
+      const travaSup = new THREE.Mesh(geoTrava, mats.matAcoEscuro);
+      travaSup.position.y = h * 0.82;
+      const faixa = new THREE.Mesh(geoFaixa, mats.matFaixaPerigo);
+      faixa.position.y = h * 0.52;
+      g.add(travaInf, travaSup, faixa);
+      return g;
+    }
+
+    if (tema === 'escritorios') {
+      // Divisória / módulo de arquivo corporativo com friso superior claro
+      const geoCorpo = new THREE.BoxGeometry(w, h * 0.72, d);
+      const geoTopo = new THREE.BoxGeometry(w * 0.98, h * 0.28, d * 0.88);
+      const geoFriso = new THREE.BoxGeometry(w + 0.04, 0.08, d + 0.04);
+      geometrias.push(geoCorpo, geoTopo, geoFriso);
+
+      const corpo = new THREE.Mesh(geoCorpo, mats.matBarreiraConcreto);
+      corpo.position.y = h * 0.36;
+      corpo.castShadow = !isSoftwareGl;
+      corpo.receiveShadow = !isSoftwareGl;
+      g.add(corpo);
+      colisoresRaycast.push(corpo);
+
+      const topo = new THREE.Mesh(geoTopo, mats.matAcoEscuro);
+      topo.position.y = h * 0.86;
+      const friso = new THREE.Mesh(geoFriso, mats.matLuzVermelha);
+      friso.position.y = h * 0.72;
+      g.add(topo, friso);
+      return g;
+    }
+
+    // B1 original intacto
     const geoCorpo = new THREE.BoxGeometry(w, h - 0.14, d);
     const geoMoldura = new THREE.BoxGeometry(w + 0.1, 0.18, d + 0.1);
     const geoTrilho = new THREE.BoxGeometry(w * 0.8, 0.14, d + 0.06);
@@ -1033,7 +1147,73 @@ function construirObstaculoComposto(
     return g;
   }
 
-  // Barreira Jersey trapezoidal chanfrada (silhueta idêntica à arte conceitual)
+  if (tema === 'datacenter') {
+    // Console baixo de terminal com friso luminoso ciano
+    const geoBase = new THREE.BoxGeometry(w, h * 0.82, d);
+    const geoPainel = new THREE.BoxGeometry(w * 0.94, 0.18, d * 0.96);
+    const geoLed = new THREE.BoxGeometry(w * 0.86, 0.08, d + 0.04);
+    geometrias.push(geoBase, geoPainel, geoLed);
+
+    const base = new THREE.Mesh(geoBase, mats.matAcoEscuro);
+    base.position.y = h * 0.41;
+    base.castShadow = !isSoftwareGl;
+    base.receiveShadow = !isSoftwareGl;
+    g.add(base);
+    colisoresRaycast.push(base);
+
+    const painel = new THREE.Mesh(geoPainel, mats.matCaixaMetal);
+    painel.position.y = h * 0.91;
+    const led = new THREE.Mesh(geoLed, mats.matLuzVermelha);
+    led.position.y = h * 0.65;
+    g.add(painel, led);
+    return g;
+  }
+
+  if (tema === 'arsenal') {
+    // Barricada balística reta blindada com chapa frontal
+    const geoCorpo = new THREE.BoxGeometry(w, h, d);
+    const geoChapa = new THREE.BoxGeometry(w + 0.06, 0.28, d * 0.45);
+    const geoLed = new THREE.BoxGeometry(w * 0.9, 0.1, d + 0.04);
+    geometrias.push(geoCorpo, geoChapa, geoLed);
+
+    const corpo = new THREE.Mesh(geoCorpo, mats.matCaixaMetal);
+    corpo.position.y = h / 2;
+    corpo.castShadow = !isSoftwareGl;
+    corpo.receiveShadow = !isSoftwareGl;
+    g.add(corpo);
+    colisoresRaycast.push(corpo);
+
+    const chapa = new THREE.Mesh(geoChapa, mats.matFaixaPerigo);
+    chapa.position.y = h - 0.14;
+    const led = new THREE.Mesh(geoLed, mats.matLuzVermelha);
+    led.position.y = h * 0.36;
+    g.add(chapa, led);
+    return g;
+  }
+
+  if (tema === 'escritorios') {
+    // Balcão corporativo / estação de trabalho com tampo largo
+    const geoBase = new THREE.BoxGeometry(w * 0.94, h * 0.88, d * 0.82);
+    const geoTampo = new THREE.BoxGeometry(w + 0.08, 0.12, d + 0.12);
+    const geoFriso = new THREE.BoxGeometry(w * 0.9, 0.07, d * 0.88);
+    geometrias.push(geoBase, geoTampo, geoFriso);
+
+    const base = new THREE.Mesh(geoBase, mats.matBarreiraConcreto);
+    base.position.y = h * 0.44;
+    base.castShadow = !isSoftwareGl;
+    base.receiveShadow = !isSoftwareGl;
+    g.add(base);
+    colisoresRaycast.push(base);
+
+    const tampo = new THREE.Mesh(geoTampo, mats.matAcoEscuro);
+    tampo.position.y = h - 0.06;
+    const friso = new THREE.Mesh(geoFriso, mats.matLuzVermelha);
+    friso.position.y = h * 0.72;
+    g.add(tampo, friso);
+    return g;
+  }
+
+  // Barreira Jersey trapezoidal chanfrada (B1 original intacto)
   const shape = new THREE.Shape();
   shape.moveTo(-d / 2, 0);
   shape.lineTo(d / 2, 0);

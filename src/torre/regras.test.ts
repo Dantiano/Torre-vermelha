@@ -4,11 +4,14 @@ import {
   ARMAS_ETAPA_1,
   ARSENAL,
   CONFIG,
+  CONFIG_CHEFE_5,
   OBSTACULOS_SALA,
   anguloDentroConeMiraAssistida,
+  aplicarDanoChefe5,
   aplicarDanoJogador,
   atualizarCalor,
   avaliarAlinhamentoMira,
+  avancarCicloChefe5,
   calcularAceleracaoToque,
   calcularCorrecaoRotacional,
   calcularCurvaRespostaGamepad,
@@ -21,6 +24,7 @@ import {
   ciclarArmaAtivaId,
   ciclarArmaId,
   criarEstadoCalor,
+  criarEstadoChefe5,
   escolherArquetipoEtapa1,
   escolherArquetipoPorIndice,
   formatarTempo,
@@ -36,6 +40,7 @@ import {
   simularCorpoRagdoll,
   verificarResultadoPartida,
 } from './regras';
+import { CONFIG_TEMAS_SALA, TEMAS_SALA, obterConfigTemaSala } from './temasSala';
 
 test('calor sobe +10% por abate em movimento ate o teto de +50%', () => {
   let calor = criarEstadoCalor();
@@ -280,3 +285,164 @@ test('Etapa 1 foca em Sentinela, Pesado, AR-04 e SG-12', () => {
   assert.equal(obterVidaMaximaInimigo('perseguidor'), 100);
   assert.equal(obterVidaMaximaInimigo('investida'), 140);
 });
+
+test('Etapa A Patrulheiro: spawn com HP 80, flanqueamento e desmontagem ragdoll', () => {
+  assert.equal(escolherArquetipoPorIndice(1), 'flanqueador');
+  assert.equal(obterNomeInimigo('flanqueador'), 'Patrulheiro');
+  assert.equal(obterVidaMaximaInimigo('flanqueador'), 80);
+
+  // Flanco em media distancia deve orbitar lateralmente e inverter ao trocar ladoFlanco
+  const dirEsq = calcularDirecaoArquetipo('flanqueador', 0, 1, 5, 1, 0);
+  const dirDir = calcularDirecaoArquetipo('flanqueador', 0, 1, 5, -1, 0);
+  const sent = calcularDirecaoArquetipo('perseguidor', 0, 1, 5, 1, 0);
+  assert.ok(Math.abs(Math.hypot(dirEsq.x, dirEsq.z) - 1) < 0.001);
+  assert.ok(Math.abs(Math.hypot(dirDir.x, dirDir.z) - 1) < 0.001);
+  assert.equal(Math.sign(dirEsq.x), -Math.sign(dirDir.x));
+  assert.ok(Math.abs(dirEsq.x) > Math.abs(sent.x) + 0.5, 'Patrulheiro flanqueia em vez de avancar reto');
+  assert.ok(dirEsq.z < sent.z, 'Patrulheiro prioriza orbita lateral sobre avanco frontal direto');
+
+  // Simulacao dos 6 pivos rigidos soltos no ragdoll permanece dentro da arena e acima do piso
+  const pivos = [
+    { alturaMin: 0.34, raio: 0.36, vx: 4.2, vy: 3.6, vz: -2.0 },
+    { alturaMin: 0.18, raio: 0.2, vx: -5.1, vy: 5.8, vz: 3.4 },
+    { alturaMin: 0.18, raio: 0.18, vx: 2.0, vy: 3.0, vz: 2.5 },
+    { alturaMin: 0.18, raio: 0.18, vx: -2.4, vy: 3.0, vz: -2.1 },
+    { alturaMin: 0.16, raio: 0.16, vx: 5.0, vy: 4.8, vz: 1.8 },
+    { alturaMin: 0.16, raio: 0.16, vx: -4.6, vy: 5.1, vz: -2.8 },
+  ];
+  for (const spec of pivos) {
+    const corpo = {
+      x: 0,
+      y: 1.1,
+      z: 0,
+      vx: spec.vx,
+      vy: spec.vy,
+      vz: spec.vz,
+      rx: 0,
+      ry: 0,
+      rz: 0,
+      vrx: 6,
+      vry: 4,
+      vrz: -5,
+      alturaMin: spec.alturaMin,
+      raio: spec.raio,
+    };
+    let quicou = false;
+    for (let i = 0; i < 40; i++) {
+      const evt = simularCorpoRagdoll(corpo, 0.05);
+      if (evt.quicouChao) quicou = true;
+      assert.ok(corpo.y >= spec.alturaMin - 0.0001);
+      assert.ok(Math.abs(corpo.x) <= CONFIG.arenaMeiaLargura);
+      assert.ok(Math.abs(corpo.z) <= CONFIG.arenaMeioComprimento);
+    }
+    assert.equal(quicou, true);
+  }
+});
+
+test('Etapa B Vespa (drone): HP 40, flanco aereo e desmontagem ragdoll', () => {
+  assert.equal(obterNomeInimigo('drone'), 'Vespa');
+  assert.equal(obterVidaMaximaInimigo('drone'), 40);
+
+  const dirEsq = calcularDirecaoArquetipo('drone', 0, 1, 5, 1, 0);
+  const dirDir = calcularDirecaoArquetipo('drone', 0, 1, 5, -1, 0);
+  const dirLonge = calcularDirecaoArquetipo('drone', 0, 1, 9, 1, 0);
+  const dirPerto = calcularDirecaoArquetipo('drone', 0, 1, 3, 1, 0);
+
+  assert.ok(Math.abs(Math.hypot(dirEsq.x, dirEsq.z) - 1) < 0.001);
+  assert.ok(Math.abs(Math.hypot(dirDir.x, dirDir.z) - 1) < 0.001);
+  assert.equal(Math.sign(dirEsq.x), -Math.sign(dirDir.x));
+  assert.ok(Math.abs(dirEsq.x) > 0.9, 'Vespa deve priorizar flanco lateral rapido');
+  assert.ok(dirLonge.z > dirPerto.z, 'Vespa fecha mais distancia quando esta longe');
+
+  // Corpo + olho + 4 propulsores no ragdoll caem da altura aerea (1.65 m) e ficam na arena
+  const pecasVespa = [
+    { alturaMin: 0.34, raio: 0.36 },
+    { alturaMin: 0.18, raio: 0.2 },
+    { alturaMin: 0.16, raio: 0.16 },
+    { alturaMin: 0.16, raio: 0.16 },
+    { alturaMin: 0.18, raio: 0.18 },
+    { alturaMin: 0.18, raio: 0.18 },
+  ];
+  for (const spec of pecasVespa) {
+    const corpo = {
+      x: 1,
+      y: 1.65,
+      z: -1,
+      vx: 3.2,
+      vy: 2.5,
+      vz: -2.4,
+      rx: 0,
+      ry: 0,
+      rz: 0,
+      vrx: 7,
+      vry: 5,
+      vrz: -6,
+      alturaMin: spec.alturaMin,
+      raio: spec.raio,
+    };
+    let quicou = false;
+    for (let i = 0; i < 40; i++) {
+      const evt = simularCorpoRagdoll(corpo, 0.05);
+      if (evt.quicouChao) quicou = true;
+      assert.ok(corpo.y >= spec.alturaMin - 0.0001);
+      assert.ok(Math.abs(corpo.x) <= CONFIG.arenaMeiaLargura);
+      assert.ok(Math.abs(corpo.z) <= CONFIG.arenaMeioComprimento);
+    }
+    assert.equal(quicou, true);
+  }
+});
+
+test('Etapa C temas modulares: B1 intacto como fallback, 3 novos andares e max 4 PointLights', () => {
+  assert.deepEqual(TEMAS_SALA, ['b1', 'datacenter', 'arsenal', 'escritorios']);
+  assert.equal(obterConfigTemaSala(undefined).id, 'b1');
+  assert.equal(obterConfigTemaSala('invalido').id, 'b1');
+
+  const coresPrincipais = new Set<number>();
+  for (const id of TEMAS_SALA) {
+    const cfg = CONFIG_TEMAS_SALA[id];
+    assert.equal(cfg.corLuzes.length, 4);
+    assert.ok(cfg.placaSubtitulo.length > 0);
+    coresPrincipais.add(cfg.corEmissivo);
+  }
+  assert.equal(coresPrincipais.size, 4, 'cada andar modular deve ter cor emissiva propria');
+  assert.equal(CONFIG_TEMAS_SALA.b1.corEmissivo, 0xe6120a);
+});
+
+test('Etapa D Chefe Andar 5: ciclo de blindagem, pontos fracos #ffd045 e derrota', () => {
+  assert.equal(CONFIG_CHEFE_5.corPontoFraco, 0xffd045);
+  let chefe = criarEstadoChefe5();
+  assert.equal(chefe.fase, 'fechado');
+  assert.equal(chefe.abertura, 0);
+
+  // Dano com blindagem fechada e drasticamente reduzido
+  const blindado = aplicarDanoChefe5(chefe, 40, true);
+  assert.equal(blindado.danoAplicado, Math.round(40 * CONFIG_CHEFE_5.multDanoBlindado));
+
+  // Avanca ciclo completo: fechado -> abrindo -> vulneravel -> fechando -> fechado
+  chefe = avancarCicloChefe5(chefe, CONFIG_CHEFE_5.duracaoFechado);
+  assert.equal(chefe.fase, 'abrindo');
+  chefe = avancarCicloChefe5(chefe, CONFIG_CHEFE_5.duracaoAbrindo);
+  assert.equal(chefe.fase, 'vulneravel');
+  assert.equal(chefe.abertura, 1);
+
+  // Dano no ponto fraco dourado com blindagem aberta aplica multiplicador critico (1.5x)
+  const critico = aplicarDanoChefe5(chefe, 40, true);
+  assert.equal(critico.danoAplicado, Math.round(40 * CONFIG_CHEFE_5.multDanoPontoFraco));
+  assert.ok(critico.danoAplicado > blindado.danoAplicado);
+
+  chefe = avancarCicloChefe5(chefe, CONFIG_CHEFE_5.duracaoVulneravel);
+  assert.equal(chefe.fase, 'fechando');
+  chefe = avancarCicloChefe5(chefe, CONFIG_CHEFE_5.duracaoFechando);
+  assert.equal(chefe.fase, 'fechado');
+  assert.equal(chefe.abertura, 0);
+
+  // Derrota ao zerar HP
+  const fim = aplicarDanoChefe5({ ...chefe, fase: 'vulneravel', abertura: 1 }, 500, true);
+  assert.equal(fim.estado.derrotado, true);
+  assert.equal(fim.estado.vida, 0);
+  assert.equal(fim.derrotadoAgora, true);
+});
+
+
+
+

@@ -12,6 +12,26 @@ export type ModoControlesToque = 'auto' | 'sempre' | 'oculto';
 export type EstiloReticulo = 'tatico' | 'cruz' | 'ponto';
 export type CorReticulo = 'vermelho' | 'ambar' | 'branco' | 'verde';
 export type LimiteFps = 0 | 30 | 60 | 90 | 120;
+export type PresetHud = 'padrao' | 'compacto' | 'celular' | 'controle_tv' | 'minimalista' | 'personalizado';
+export type PlataformaHud = 'desktop' | 'celular' | 'tablet' | 'tv';
+export type PosicaoVidaHud = 'topo_esq' | 'base_esq' | 'topo_dir';
+export type PosicaoCalorHud = 'topo_centro' | 'base_centro' | 'acima_mira';
+export type PosicaoArmaHud = 'base_dir' | 'base_esq' | 'topo_dir';
+export type IdBlocoHud = 'vida' | 'calor' | 'arma' | 'analogico' | 'acoes_toque';
+
+export interface OffsetHud {
+  x: number;
+  y: number;
+}
+
+export type OffsetsHud = Record<IdBlocoHud, OffsetHud>;
+
+export interface ContextoPlataformaHud {
+  largura: number;
+  altura: number;
+  toque: boolean;
+  gamepadAtivo: boolean;
+}
 
 export interface ConfiguracoesJogo {
   // Câmera & Viewmodel
@@ -65,6 +85,51 @@ export interface ConfiguracoesJogo {
   mutado: boolean;
   mostrarDanoFlutuante: boolean;
   indicadorDanoDirecional: boolean;
+
+  // HUD Personalizado (todas as plataformas)
+  presetHud: PresetHud;
+  hudEscala: number;
+  hudOpacidade: number;
+  hudMargemSegura: number;
+  hudMostrarVida: boolean;
+  hudMostrarAbates: boolean;
+  hudMostrarCalor: boolean;
+  hudMostrarArma: boolean;
+  hudMostrarUtilitarios: boolean;
+  hudMostrarAlvoNome: boolean;
+  hudPosicaoVida: PosicaoVidaHud;
+  hudPosicaoCalor: PosicaoCalorHud;
+  hudPosicaoArma: PosicaoArmaHud;
+
+  // HUD de Toque (celular / tablet)
+  toqueEscala: number;
+  toqueOpacidade: number;
+  toqueMargemBorda: number;
+  toqueInverterLados: boolean;
+  toqueMostrarAds: boolean;
+  toqueMostrarDeslize: boolean;
+  toqueMostrarTrocaArma: boolean;
+
+  // Ajuste fino de posição (arrastar-e-soltar)
+  hudOffsets: OffsetsHud;
+}
+
+export const OFFSETS_HUD_PADRAO: OffsetsHud = {
+  vida: { x: 0, y: 0 },
+  calor: { x: 0, y: 0 },
+  arma: { x: 0, y: 0 },
+  analogico: { x: 0, y: 0 },
+  acoes_toque: { x: 0, y: 0 },
+};
+
+export function clonarOffsetsHudPadrao(): OffsetsHud {
+  return {
+    vida: { x: 0, y: 0 },
+    calor: { x: 0, y: 0 },
+    arma: { x: 0, y: 0 },
+    analogico: { x: 0, y: 0 },
+    acoes_toque: { x: 0, y: 0 },
+  };
 }
 
 export const STORAGE_KEY_CONFIG = 'torre_vermelha_config_v1';
@@ -122,7 +187,187 @@ export const CONFIG_PADRAO: ConfiguracoesJogo = {
   mutado: false,
   mostrarDanoFlutuante: true,
   indicadorDanoDirecional: true,
+
+  // HUD Personalizado
+  presetHud: 'padrao',
+  hudEscala: 1.0,
+  hudOpacidade: 1.0,
+  hudMargemSegura: 0,
+  hudMostrarVida: true,
+  hudMostrarAbates: true,
+  hudMostrarCalor: true,
+  hudMostrarArma: true,
+  hudMostrarUtilitarios: true,
+  hudMostrarAlvoNome: true,
+  hudPosicaoVida: 'topo_esq',
+  hudPosicaoCalor: 'topo_centro',
+  hudPosicaoArma: 'base_dir',
+
+  // HUD de Toque
+  toqueEscala: 1.0,
+  toqueOpacidade: 0.95,
+  toqueMargemBorda: 20,
+  toqueInverterLados: false,
+  toqueMostrarAds: true,
+  toqueMostrarDeslize: true,
+  toqueMostrarTrocaArma: true,
+
+  hudOffsets: clonarOffsetsHudPadrao(),
 };
+
+type CamposHudPreset = Pick<
+  ConfiguracoesJogo,
+  | 'hudEscala'
+  | 'hudOpacidade'
+  | 'hudMargemSegura'
+  | 'hudMostrarVida'
+  | 'hudMostrarAbates'
+  | 'hudMostrarCalor'
+  | 'hudMostrarArma'
+  | 'hudMostrarUtilitarios'
+  | 'hudMostrarAlvoNome'
+  | 'hudPosicaoVida'
+  | 'hudPosicaoCalor'
+  | 'hudPosicaoArma'
+  | 'toqueEscala'
+  | 'toqueOpacidade'
+  | 'toqueMargemBorda'
+  | 'toqueMostrarAds'
+  | 'toqueMostrarDeslize'
+  | 'toqueMostrarTrocaArma'
+>;
+
+export const PRESETS_HUD: Record<Exclude<PresetHud, 'personalizado'>, CamposHudPreset> = {
+  padrao: {
+    hudEscala: 1.0,
+    hudOpacidade: 1.0,
+    hudMargemSegura: 0,
+    hudMostrarVida: true,
+    hudMostrarAbates: true,
+    hudMostrarCalor: true,
+    hudMostrarArma: true,
+    hudMostrarUtilitarios: true,
+    hudMostrarAlvoNome: true,
+    hudPosicaoVida: 'topo_esq',
+    hudPosicaoCalor: 'topo_centro',
+    hudPosicaoArma: 'base_dir',
+    toqueEscala: 1.0,
+    toqueOpacidade: 0.95,
+    toqueMargemBorda: 20,
+    toqueMostrarAds: true,
+    toqueMostrarDeslize: true,
+    toqueMostrarTrocaArma: true,
+  },
+  compacto: {
+    hudEscala: 0.85,
+    hudOpacidade: 0.9,
+    hudMargemSegura: 0,
+    hudMostrarVida: true,
+    hudMostrarAbates: true,
+    hudMostrarCalor: true,
+    hudMostrarArma: true,
+    hudMostrarUtilitarios: true,
+    hudMostrarAlvoNome: true,
+    hudPosicaoVida: 'topo_esq',
+    hudPosicaoCalor: 'topo_centro',
+    hudPosicaoArma: 'base_dir',
+    toqueEscala: 0.9,
+    toqueOpacidade: 0.85,
+    toqueMargemBorda: 14,
+    toqueMostrarAds: true,
+    toqueMostrarDeslize: true,
+    toqueMostrarTrocaArma: true,
+  },
+  celular: {
+    hudEscala: 0.9,
+    hudOpacidade: 0.9,
+    hudMargemSegura: 10,
+    hudMostrarVida: true,
+    hudMostrarAbates: true,
+    hudMostrarCalor: true,
+    hudMostrarArma: false,
+    hudMostrarUtilitarios: true,
+    hudMostrarAlvoNome: true,
+    hudPosicaoVida: 'topo_esq',
+    hudPosicaoCalor: 'topo_centro',
+    hudPosicaoArma: 'base_dir',
+    toqueEscala: 1.1,
+    toqueOpacidade: 0.9,
+    toqueMargemBorda: 24,
+    toqueMostrarAds: true,
+    toqueMostrarDeslize: true,
+    toqueMostrarTrocaArma: true,
+  },
+  controle_tv: {
+    hudEscala: 1.2,
+    hudOpacidade: 0.95,
+    hudMargemSegura: 28,
+    hudMostrarVida: true,
+    hudMostrarAbates: true,
+    hudMostrarCalor: true,
+    hudMostrarArma: true,
+    hudMostrarUtilitarios: false,
+    hudMostrarAlvoNome: true,
+    hudPosicaoVida: 'topo_esq',
+    hudPosicaoCalor: 'topo_centro',
+    hudPosicaoArma: 'base_dir',
+    toqueEscala: 1.0,
+    toqueOpacidade: 0.9,
+    toqueMargemBorda: 24,
+    toqueMostrarAds: true,
+    toqueMostrarDeslize: true,
+    toqueMostrarTrocaArma: true,
+  },
+  minimalista: {
+    hudEscala: 0.85,
+    hudOpacidade: 0.7,
+    hudMargemSegura: 4,
+    hudMostrarVida: true,
+    hudMostrarAbates: false,
+    hudMostrarCalor: true,
+    hudMostrarArma: false,
+    hudMostrarUtilitarios: false,
+    hudMostrarAlvoNome: false,
+    hudPosicaoVida: 'topo_esq',
+    hudPosicaoCalor: 'base_centro',
+    hudPosicaoArma: 'base_dir',
+    toqueEscala: 0.9,
+    toqueOpacidade: 0.65,
+    toqueMargemBorda: 16,
+    toqueMostrarAds: true,
+    toqueMostrarDeslize: true,
+    toqueMostrarTrocaArma: true,
+  },
+};
+
+export const CAMPOS_HUD_CHAVES: readonly (keyof CamposHudPreset)[] = [
+  'hudEscala',
+  'hudOpacidade',
+  'hudMargemSegura',
+  'hudMostrarVida',
+  'hudMostrarAbates',
+  'hudMostrarCalor',
+  'hudMostrarArma',
+  'hudMostrarUtilitarios',
+  'hudMostrarAlvoNome',
+  'hudPosicaoVida',
+  'hudPosicaoCalor',
+  'hudPosicaoArma',
+  'toqueEscala',
+  'toqueOpacidade',
+  'toqueMargemBorda',
+  'toqueMostrarAds',
+  'toqueMostrarDeslize',
+  'toqueMostrarTrocaArma',
+];
+
+export const IDS_BLOCOS_HUD: readonly IdBlocoHud[] = [
+  'vida',
+  'calor',
+  'arma',
+  'analogico',
+  'acoes_toque',
+];
 
 type CamposGraficos = Pick<
   ConfiguracoesJogo,
@@ -277,7 +522,61 @@ export function sanitizarConfiguracoes(parcial: Partial<ConfiguracoesJogo> | nul
       typeof p.mostrarDanoFlutuante === 'boolean' ? p.mostrarDanoFlutuante : d.mostrarDanoFlutuante,
     indicadorDanoDirecional:
       typeof p.indicadorDanoDirecional === 'boolean' ? p.indicadorDanoDirecional : d.indicadorDanoDirecional,
+
+    presetHud: clampEnum(
+      p.presetHud,
+      ['padrao', 'compacto', 'celular', 'controle_tv', 'minimalista', 'personalizado'] as const,
+      d.presetHud,
+    ),
+    hudEscala: Number(clampNum(p.hudEscala, 0.7, 1.4, d.hudEscala, 0.05).toFixed(2)),
+    hudOpacidade: Number(clampNum(p.hudOpacidade, 0.35, 1.0, d.hudOpacidade, 0.05).toFixed(2)),
+    hudMargemSegura: Math.round(clampNum(p.hudMargemSegura, 0, 48, d.hudMargemSegura, 2)),
+    hudMostrarVida: typeof p.hudMostrarVida === 'boolean' ? p.hudMostrarVida : d.hudMostrarVida,
+    hudMostrarAbates: typeof p.hudMostrarAbates === 'boolean' ? p.hudMostrarAbates : d.hudMostrarAbates,
+    hudMostrarCalor: typeof p.hudMostrarCalor === 'boolean' ? p.hudMostrarCalor : d.hudMostrarCalor,
+    hudMostrarArma: typeof p.hudMostrarArma === 'boolean' ? p.hudMostrarArma : d.hudMostrarArma,
+    hudMostrarUtilitarios:
+      typeof p.hudMostrarUtilitarios === 'boolean' ? p.hudMostrarUtilitarios : d.hudMostrarUtilitarios,
+    hudMostrarAlvoNome: typeof p.hudMostrarAlvoNome === 'boolean' ? p.hudMostrarAlvoNome : d.hudMostrarAlvoNome,
+    hudPosicaoVida: clampEnum(p.hudPosicaoVida, ['topo_esq', 'base_esq', 'topo_dir'] as const, d.hudPosicaoVida),
+    hudPosicaoCalor: clampEnum(
+      p.hudPosicaoCalor,
+      ['topo_centro', 'base_centro', 'acima_mira'] as const,
+      d.hudPosicaoCalor,
+    ),
+    hudPosicaoArma: clampEnum(p.hudPosicaoArma, ['base_dir', 'base_esq', 'topo_dir'] as const, d.hudPosicaoArma),
+
+    toqueEscala: Number(clampNum(p.toqueEscala, 0.75, 1.35, d.toqueEscala, 0.05).toFixed(2)),
+    toqueOpacidade: Number(clampNum(p.toqueOpacidade, 0.35, 1.0, d.toqueOpacidade, 0.05).toFixed(2)),
+    toqueMargemBorda: Math.round(clampNum(p.toqueMargemBorda, 8, 48, d.toqueMargemBorda, 2)),
+    toqueInverterLados: typeof p.toqueInverterLados === 'boolean' ? p.toqueInverterLados : d.toqueInverterLados,
+    toqueMostrarAds: typeof p.toqueMostrarAds === 'boolean' ? p.toqueMostrarAds : d.toqueMostrarAds,
+    toqueMostrarDeslize:
+      typeof p.toqueMostrarDeslize === 'boolean' ? p.toqueMostrarDeslize : d.toqueMostrarDeslize,
+    toqueMostrarTrocaArma:
+      typeof p.toqueMostrarTrocaArma === 'boolean' ? p.toqueMostrarTrocaArma : d.toqueMostrarTrocaArma,
+
+    hudOffsets: sanitizarOffsetsHud(p.hudOffsets),
   };
+}
+
+function sanitizarOffsetsHud(bruto: unknown): OffsetsHud {
+  const res = clonarOffsetsHudPadrao();
+  if (!bruto || typeof bruto !== 'object') return res;
+  const mapa = bruto as Record<string, Partial<OffsetHud> | undefined>;
+  for (const id of IDS_BLOCOS_HUD) {
+    const item = mapa[id];
+    if (!item || typeof item !== 'object') continue;
+    res[id] = {
+      x: Math.round(clampNum(item.x, -300, 300, 0, 1)),
+      y: Math.round(clampNum(item.y, -300, 300, 0, 1)),
+    };
+  }
+  return res;
+}
+
+export function offsetsHudZerados(offsets: OffsetsHud): boolean {
+  return IDS_BLOCOS_HUD.every((id) => offsets[id].x === 0 && offsets[id].y === 0);
 }
 
 export function aplicarPresetGrafico(
@@ -322,7 +621,80 @@ export function atualizarCampoConfig<K extends keyof ConfiguracoesJogo>(
       proximo.modoEconomia = false;
     }
   }
+  if ((CAMPOS_HUD_CHAVES as readonly string[]).includes(chave) || chave === 'hudOffsets') {
+    proximo.presetHud = detectarPresetHud(proximo);
+  }
   return proximo;
+}
+
+export function aplicarPresetHud(
+  atual: ConfiguracoesJogo,
+  preset: Exclude<PresetHud, 'personalizado'>,
+): ConfiguracoesJogo {
+  return sanitizarConfiguracoes({
+    ...atual,
+    ...PRESETS_HUD[preset],
+    presetHud: preset,
+    hudOffsets: clonarOffsetsHudPadrao(),
+  });
+}
+
+export function detectarPresetHud(cfg: ConfiguracoesJogo): PresetHud {
+  if (!offsetsHudZerados(cfg.hudOffsets)) return 'personalizado';
+  for (const nome of ['padrao', 'compacto', 'celular', 'controle_tv', 'minimalista'] as const) {
+    const p = PRESETS_HUD[nome];
+    const igual = CAMPOS_HUD_CHAVES.every((k) => cfg[k] === p[k]);
+    if (igual) return nome;
+  }
+  return 'personalizado';
+}
+
+export function aplicarOffsetHud(
+  atual: ConfiguracoesJogo,
+  bloco: IdBlocoHud,
+  offset: OffsetHud,
+): ConfiguracoesJogo {
+  const novosOffsets = {
+    ...atual.hudOffsets,
+    [bloco]: {
+      x: Math.round(clampNum(offset.x, -300, 300, 0, 1)),
+      y: Math.round(clampNum(offset.y, -300, 300, 0, 1)),
+    },
+  };
+  const proximo = sanitizarConfiguracoes({
+    ...atual,
+    hudOffsets: novosOffsets,
+  });
+  proximo.presetHud = detectarPresetHud(proximo);
+  return proximo;
+}
+
+export function restaurarHudPadrao(atual: ConfiguracoesJogo): ConfiguracoesJogo {
+  return sanitizarConfiguracoes({
+    ...atual,
+    ...PRESETS_HUD.padrao,
+    presetHud: 'padrao',
+    toqueInverterLados: false,
+    hudOffsets: clonarOffsetsHudPadrao(),
+  });
+}
+
+export function detectarPlataformaHud(ctx: ContextoPlataformaHud): PlataformaHud {
+  if (ctx.toque) {
+    const menorLado = Math.min(ctx.largura, ctx.altura);
+    return menorLado <= 560 ? 'celular' : 'tablet';
+  }
+  if (ctx.gamepadAtivo) return 'tv';
+  return 'desktop';
+}
+
+export function obterPresetHudPorPlataforma(
+  plataforma: PlataformaHud,
+): Exclude<PresetHud, 'personalizado'> {
+  if (plataforma === 'celular') return 'celular';
+  if (plataforma === 'tablet') return 'compacto';
+  if (plataforma === 'tv') return 'controle_tv';
+  return 'padrao';
 }
 
 export function calcularDensidadeNeblina(nivel: NivelNeblina): number {
