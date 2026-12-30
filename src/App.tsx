@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
-import { Crosshair, Gamepad2, Pause, Play, RotateCcw, Settings, Volume2, VolumeX } from 'lucide-react';
+import { Crosshair, Gamepad2, Pause, Play, RotateCcw, Settings, Users, Volume2, VolumeX } from 'lucide-react';
 import { MotorTorreVermelha, SnapshotHUD } from './torre/main';
 import {
   ANDARES_CAMPANHA,
@@ -26,8 +26,14 @@ import {
 const ARSENAL_ETAPA_1 = obterArsenalAtivo();
 import type { GerenciadorControles } from './torre/controles';
 import { ControlesToque } from './components/ControlesToque';
+import type { User } from 'firebase/auth';
 import { AbaConfig, PainelConfiguracoes } from './components/PainelConfiguracoes';
 import { BotaoExportarLog } from './components/BotaoExportarLog';
+import { PainelGoogleDrive } from './components/PainelGoogleDrive';
+import { PainelCoop } from './components/PainelCoop';
+import { googleSignInDrive, initDriveAuth, logoutDrive } from './torre/googleDrive';
+import { ClienteCoopTorre, StatusConexaoCoop } from './torre/coopCliente';
+import type { SnapshotSalaCoop } from './torre/coopProtocolo';
 
 const HUD_INICIAL: SnapshotHUD = {
   estado: 'title',
@@ -102,6 +108,20 @@ export default function App() {
   const [configAberto, setConfigAberto] = useState<boolean>(false);
   const [abaConfig, setAbaConfig] = useState<AbaConfig>('camera');
   const [modoEdicaoHud, setModoEdicaoHud] = useState<boolean>(false);
+  const [driveAberto, setDriveAberto] = useState<boolean>(false);
+  const [driveUser, setDriveUser] = useState<User | null>(null);
+  const [driveToken, setDriveToken] = useState<string | null>(null);
+  const [driveNeedsAuth, setDriveNeedsAuth] = useState<boolean>(true);
+  const [driveLoggingIn, setDriveLoggingIn] = useState<boolean>(false);
+  const [driveNotice, setDriveNotice] = useState<string | null>(null);
+  const coopRef = useRef<ClienteCoopTorre | null>(null);
+  const [coopAberto, setCoopAberto] = useState<boolean>(false);
+  const [coopStatus, setCoopStatus] = useState<StatusConexaoCoop>('desconectado');
+  const [coopSnapshot, setCoopSnapshot] = useState<SnapshotSalaCoop | null>(null);
+  const [coopMeuId, setCoopMeuId] = useState<string | null>(null);
+  const [coopErro, setCoopErro] = useState<string | null>(null);
+  const [coopCodigoConvite, setCoopCodigoConvite] = useState<string>('');
+  const [coopAviso, setCoopAviso] = useState<string | null>(null);
   const [viewportCompacto, setViewportCompacto] = useState<boolean>(() => detectarDispositivoToqueOuCompacto());
   const dragBlocoRef = useRef<{
     bloco: IdBlocoHud;
@@ -134,9 +154,40 @@ export default function App() {
       const cfg = obterConfigAndar(andarParam);
       motor.selecionarAndar(cfg.id);
     }
-    if (params.get('autostart') === '1') {
+    const salaParam = params.get('sala');
+    if (salaParam) {
+      setCoopCodigoConvite(salaParam.toUpperCase().slice(0, 6));
+      setCoopAberto(true);
+    }
+    if (params.get('autostart') === '1' && !salaParam) {
       motor.iniciarPartida(false, false);
     }
+
+    const clienteCoop = new ClienteCoopTorre({
+      onStatus: (st) => setCoopStatus(st),
+      onEstado: (snap, meuId) => {
+        setCoopSnapshot(snap);
+        setCoopMeuId(meuId);
+        setCoopErro(null);
+        motor.aplicarEstadoCoop(snap, meuId);
+        if (snap.fase === 'playing') {
+          setCoopAberto(false);
+        }
+      },
+      onEvento: (ev) => {
+        motor.aplicarEventoCoop(ev);
+        if (ev.texto && (ev.evento === 'aviso' || ev.evento === 'reanimado')) {
+          setCoopAviso(ev.texto);
+          window.setTimeout(() => setCoopAviso((a) => (a === ev.texto ? null : a)), 3200);
+        }
+      },
+      onErro: (msg) => setCoopErro(msg),
+    });
+    coopRef.current = clienteCoop;
+    motor.definirCallbacksCoop({
+      onEstadoJogador: (est) => clienteCoop.enviarEstadoJogador(est),
+      onTiroJogador: (payload) => clienteCoop.enviarTiro(payload),
+    });
 
     const onResize = () => {
       setViewportCompacto(detectarDispositivoToqueOuCompacto());
@@ -145,6 +196,8 @@ export default function App() {
 
     return () => {
       window.removeEventListener('resize', onResize);
+      clienteCoop.sairSala();
+      coopRef.current = null;
       motor.descartar();
       motorRef.current = null;
       controlesRef.current = null;
@@ -268,9 +321,75 @@ export default function App() {
 
   const gerarLogTxt = useCallback(() => motorRef.current?.gerarLogTxt() ?? '', []);
 
-  // Enter / Space inicia da tela título (exceto quando Configurações ou Editor HUD está aberto)
+  // Autenticação do Google Drive (token exclusivamente em memória)
   useEffect(() => {
-    if (hud.estado !== 'title' || configAberto || modoEdicaoHud) return;
+    return initDriveAuth(
+      (user, token) => {
+        setDriveUser(user);
+        setDriveToken(token);
+        setDriveNeedsAuth(false);
+      },
+      () => {
+        setDriveUser(null);
+        setDriveToken(null);
+        setDriveNeedsAuth(true);
+      }
+    );
+  }, []);
+
+  const abrirDrive = useCallback(() => {
+    setDriveNotice(null);
+    setDriveAberto(true);
+  }, []);
+
+  const handleDriveSignIn = useCallback(async () => {
+    setDriveLoggingIn(true);
+    setDriveNotice(null);
+    try {
+      const res = await googleSignInDrive();
+      setDriveUser(res.user);
+      setDriveToken(res.accessToken);
+      setDriveNeedsAuth(false);
+    } catch {
+      setDriveNotice('Login cancelado ou bloqueado. Permita pop-ups e tente novamente.');
+    } finally {
+      setDriveLoggingIn(false);
+    }
+  }, []);
+
+  const handleDriveLogout = useCallback(async () => {
+    await logoutDrive();
+    setDriveUser(null);
+    setDriveToken(null);
+    setDriveNeedsAuth(true);
+  }, []);
+
+  const handleDriveSessionExpired = useCallback(() => {
+    setDriveToken(null);
+    setDriveNeedsAuth(true);
+    setDriveNotice('Sua sessão do Google Drive expirou. Conecte-se novamente.');
+  }, []);
+
+  const handleRestaurarConfigDrive = useCallback((dados: unknown) => {
+    motorRef.current?.aplicarConfiguracoesCompletas(dados);
+  }, []);
+
+  const abrirCoop = useCallback(() => {
+    setCoopErro(null);
+    setCoopAberto(true);
+  }, []);
+
+  const sairDaSalaCoop = useCallback(() => {
+    coopRef.current?.sairSala();
+    setCoopSnapshot(null);
+    setCoopMeuId(null);
+    setCoopErro(null);
+    motorRef.current?.sairDoCoop();
+  }, []);
+
+  // Enter / Space inicia da tela título (exceto quando algum painel está aberto)
+  useEffect(() => {
+    if (hud.estado !== 'title' || configAberto || modoEdicaoHud || driveAberto || coopAberto) return;
     const onKey = (e: KeyboardEvent) => {
       if (e.code === 'Enter' || e.code === 'Space') {
         e.preventDefault();
@@ -279,17 +398,21 @@ export default function App() {
     };
     window.addEventListener('keydown', onKey);
     return () => window.removeEventListener('keydown', onKey);
-  }, [hud.estado, mostrarToque, configAberto, modoEdicaoHud]);
+  }, [hud.estado, mostrarToque, configAberto, modoEdicaoHud, driveAberto, coopAberto]);
 
-  // Escape fecha Editor HUD / Configurações antes de afetar pausa/jogo e bloqueia atalhos de gameplay
+  // Escape fecha Co-op / Drive / Editor HUD / Configurações antes de afetar pausa/jogo e bloqueia atalhos de gameplay
   useEffect(() => {
-    motorRef.current?.definirPainelConfigAberto(configAberto || modoEdicaoHud);
-    if (!configAberto && !modoEdicaoHud) return;
+    motorRef.current?.definirPainelConfigAberto(configAberto || modoEdicaoHud || driveAberto || coopAberto);
+    if (!configAberto && !modoEdicaoHud && !driveAberto && !coopAberto) return;
     const onKey = (e: KeyboardEvent) => {
       if (e.code === 'Escape') {
         e.stopPropagation();
         e.preventDefault();
-        if (modoEdicaoHud) {
+        if (coopAberto) {
+          setCoopAberto(false);
+        } else if (driveAberto) {
+          setDriveAberto(false);
+        } else if (modoEdicaoHud) {
           fecharEditorHud();
         } else {
           setConfigAberto(false);
@@ -298,7 +421,7 @@ export default function App() {
     };
     window.addEventListener('keydown', onKey, true);
     return () => window.removeEventListener('keydown', onKey, true);
-  }, [configAberto, modoEdicaoHud, fecharEditorHud]);
+  }, [configAberto, modoEdicaoHud, driveAberto, coopAberto, fecharEditorHud]);
 
   const calorAtivo = hud.calorPercentual > 0;
   const vidaCritica = hud.vida <= 20;
@@ -525,6 +648,16 @@ export default function App() {
               </button>
               <button
                 type="button"
+                onClick={abrirCoop}
+                data-testid="btn-open-coop"
+                aria-label="Abrir modo Co-op online"
+                className="industrial-clip-sm pointer-events-auto flex items-center gap-2 border border-sky-400/65 bg-[#0f1821]/90 px-3.5 py-2 font-display text-xs font-bold tracking-[0.14em] text-sky-200 uppercase transition-colors hover:border-sky-300 hover:text-white lg:gap-2.5 lg:px-5 lg:py-3 lg:text-sm lg:tracking-[0.18em]"
+              >
+                <Users className="h-4 w-4" />
+                <span>{coopSnapshot ? `Co-op · ${coopSnapshot.codigo}` : 'Co-op'}</span>
+              </button>
+              <button
+                type="button"
                 onClick={abrirConfiguracoes}
                 aria-label="Abrir configurações"
                 className="industrial-clip-sm pointer-events-auto flex items-center gap-2 border border-red-500/50 bg-[#12090b]/88 px-3.5 py-2 font-display text-xs font-bold tracking-[0.14em] text-stone-100 uppercase transition-colors hover:border-amber-300/80 hover:text-amber-200 lg:gap-2.5 lg:px-5 lg:py-3 lg:text-sm lg:tracking-[0.18em]"
@@ -533,7 +666,7 @@ export default function App() {
                 <span>Configurações</span>
               </button>
               <div className="pointer-events-auto">
-                <BotaoExportarLog gerarLog={gerarLogTxt} compacto />
+                <BotaoExportarLog gerarLog={gerarLogTxt} onAbrirDrive={abrirDrive} compacto />
               </div>
             </div>
           </div>
@@ -1300,25 +1433,52 @@ export default function App() {
                 <Settings className="h-4 w-4" />
                 <span>Configurações</span>
               </button>
-              <button
-                type="button"
-                onClick={iniciar}
-                className="industrial-clip-sm border border-red-500/45 bg-stone-900 px-5 py-2.5 font-display text-sm font-bold tracking-[0.16em] text-stone-100 uppercase hover:border-red-400"
-              >
-                Reiniciar
-              </button>
-              <button
-                type="button"
-                onClick={(e) => {
-                  e.currentTarget.blur();
-                  motorRef.current?.voltarAoTitulo();
-                }}
-                className="px-5 py-2 font-mono text-xs tracking-widest text-stone-400 uppercase hover:text-stone-100"
-              >
-                Voltar ao Título
-              </button>
+              {!coopSnapshot ? (
+                <button
+                  type="button"
+                  onClick={iniciar}
+                  className="industrial-clip-sm border border-red-500/45 bg-stone-900 px-5 py-2.5 font-display text-sm font-bold tracking-[0.16em] text-stone-100 uppercase hover:border-red-400"
+                >
+                  Reiniciar
+                </button>
+              ) : coopMeuId === coopSnapshot.hostId ? (
+                <button
+                  type="button"
+                  onClick={(e) => {
+                    e.currentTarget.blur();
+                    coopRef.current?.avancarOuReiniciar('reiniciar');
+                  }}
+                  className="industrial-clip-sm border border-sky-400/55 bg-stone-900 px-5 py-2.5 font-display text-sm font-bold tracking-[0.16em] text-sky-100 uppercase hover:border-sky-300"
+                >
+                  Reiniciar Esquadrão
+                </button>
+              ) : null}
+              {coopSnapshot ? (
+                <button
+                  type="button"
+                  onClick={(e) => {
+                    e.currentTarget.blur();
+                    sairDaSalaCoop();
+                    motorRef.current?.voltarAoTitulo();
+                  }}
+                  className="px-5 py-2 font-mono text-xs tracking-widest text-sky-300/85 uppercase hover:text-sky-100"
+                >
+                  Sair da Sala Co-op
+                </button>
+              ) : (
+                <button
+                  type="button"
+                  onClick={(e) => {
+                    e.currentTarget.blur();
+                    motorRef.current?.voltarAoTitulo();
+                  }}
+                  className="px-5 py-2 font-mono text-xs tracking-widest text-stone-400 uppercase hover:text-stone-100"
+                >
+                  Voltar ao Título
+                </button>
+              )}
               <div className="border-t border-red-500/25 pt-3">
-                <BotaoExportarLog gerarLog={gerarLogTxt} className="justify-center" />
+                <BotaoExportarLog gerarLog={gerarLogTxt} onAbrirDrive={abrirDrive} className="justify-center" />
               </div>
             </div>
           </div>
@@ -1338,6 +1498,7 @@ export default function App() {
           onAbrirEditorHud={abrirEditorHud}
           onAbaMudar={setAbaConfig}
           onGerarLog={gerarLogTxt}
+          onAbrirDrive={abrirDrive}
           onRestaurar={restaurarConfig}
           onFechar={() => setConfigAberto(false)}
         />
@@ -1379,33 +1540,56 @@ export default function App() {
             </div>
 
             <div className="mt-6 flex flex-col gap-2.5">
-              <button
-                type="button"
-                data-start="true"
-                onClick={avancarAndar}
-                className="industrial-clip-sm border border-amber-300 bg-red-600 px-6 py-3 font-display text-base font-bold tracking-[0.18em] text-white uppercase hover:bg-red-500"
-              >
-                Avançar · {hud.proximoAndarNome ?? 'Próximo Andar'}
-              </button>
-              <button
-                type="button"
-                onClick={iniciar}
-                className="industrial-clip-sm border border-red-500/45 bg-stone-900 px-5 py-2 font-display text-sm font-bold tracking-[0.16em] text-stone-100 uppercase hover:border-red-400"
-              >
-                Reiniciar Andar
-              </button>
+              {coopSnapshot && coopMeuId !== coopSnapshot.hostId ? (
+                <div className="industrial-clip-sm border border-sky-400/50 bg-[#0e1620]/90 px-6 py-3 font-mono text-xs font-bold tracking-[0.16em] text-sky-200 uppercase">
+                  Aguardando host avançar...
+                </div>
+              ) : (
+                <button
+                  type="button"
+                  data-start="true"
+                  onClick={(e) => {
+                    if (coopSnapshot) {
+                      e.currentTarget.blur();
+                      coopRef.current?.avancarOuReiniciar('proximo');
+                    } else {
+                      avancarAndar(e);
+                    }
+                  }}
+                  className="industrial-clip-sm border border-amber-300 bg-red-600 px-6 py-3 font-display text-base font-bold tracking-[0.18em] text-white uppercase hover:bg-red-500"
+                >
+                  Avançar · {hud.proximoAndarNome ?? 'Próximo Andar'}
+                </button>
+              )}
+              {(!coopSnapshot || coopMeuId === coopSnapshot.hostId) && (
+                <button
+                  type="button"
+                  onClick={(e) => {
+                    if (coopSnapshot) {
+                      e.currentTarget.blur();
+                      coopRef.current?.avancarOuReiniciar('reiniciar');
+                    } else {
+                      iniciar(e);
+                    }
+                  }}
+                  className="industrial-clip-sm border border-red-500/45 bg-stone-900 px-5 py-2 font-display text-sm font-bold tracking-[0.16em] text-stone-100 uppercase hover:border-red-400"
+                >
+                  Reiniciar Andar
+                </button>
+              )}
               <button
                 type="button"
                 onClick={(e) => {
                   e.currentTarget.blur();
+                  if (coopSnapshot) sairDaSalaCoop();
                   motorRef.current?.voltarAoTitulo();
                 }}
                 className="px-5 py-2 font-mono text-xs tracking-widest text-stone-400 uppercase hover:text-stone-100"
               >
-                Voltar ao Título
+                {coopSnapshot ? 'Sair da Sala Co-op' : 'Voltar ao Título'}
               </button>
               <div className="border-t border-red-500/25 pt-3">
-                <BotaoExportarLog gerarLog={gerarLogTxt} className="justify-center" />
+                <BotaoExportarLog gerarLog={gerarLogTxt} onAbrirDrive={abrirDrive} className="justify-center" />
               </div>
             </div>
           </div>
@@ -1463,34 +1647,142 @@ export default function App() {
             </div>
 
             <div className="mt-6 flex flex-col gap-2.5">
-              <button
-                type="button"
-                data-start="true"
-                onClick={hud.estado === 'victory' && hud.andarEhChefe ? avancarAndar : iniciar}
-                className="industrial-clip-sm border border-red-400 bg-red-600 px-6 py-3 font-display text-base font-bold tracking-[0.2em] text-white uppercase hover:bg-red-500"
-              >
-                {hud.estado === 'victory' && hud.andarEhChefe
-                  ? 'Nova Campanha (B1)'
-                  : hud.estado === 'victory'
-                    ? 'Jogar Novamente'
-                    : 'Reiniciar Andar'}
-              </button>
+              {coopSnapshot && coopMeuId !== coopSnapshot.hostId ? (
+                <div className="industrial-clip-sm border border-sky-400/50 bg-[#0e1620]/90 px-6 py-3 font-mono text-xs font-bold tracking-[0.16em] text-sky-200 uppercase">
+                  Aguardando host reiniciar...
+                </div>
+              ) : (
+                <button
+                  type="button"
+                  data-start="true"
+                  onClick={(e) => {
+                    if (coopSnapshot) {
+                      e.currentTarget.blur();
+                      coopRef.current?.avancarOuReiniciar(
+                        hud.estado === 'victory' && hud.andarEhChefe ? 'proximo' : 'reiniciar',
+                      );
+                    } else if (hud.estado === 'victory' && hud.andarEhChefe) {
+                      avancarAndar(e);
+                    } else {
+                      iniciar(e);
+                    }
+                  }}
+                  className="industrial-clip-sm border border-red-400 bg-red-600 px-6 py-3 font-display text-base font-bold tracking-[0.2em] text-white uppercase hover:bg-red-500"
+                >
+                  {hud.estado === 'victory' && hud.andarEhChefe
+                    ? 'Nova Campanha (B1)'
+                    : hud.estado === 'victory'
+                      ? 'Jogar Novamente'
+                      : 'Reiniciar Andar'}
+                </button>
+              )}
               <button
                 type="button"
                 onClick={(e) => {
                   e.currentTarget.blur();
+                  if (coopSnapshot) sairDaSalaCoop();
                   motorRef.current?.voltarAoTitulo();
                 }}
                 className="px-5 py-2 font-mono text-xs tracking-widest text-stone-400 uppercase hover:text-stone-100"
               >
-                Voltar ao Seletor de Andares
+                {coopSnapshot ? 'Sair da Sala Co-op' : 'Voltar ao Seletor de Andares'}
               </button>
               <div className="border-t border-red-500/25 pt-3">
-                <BotaoExportarLog gerarLog={gerarLogTxt} className="justify-center" />
+                <BotaoExportarLog gerarLog={gerarLogTxt} onAbrirDrive={abrirDrive} className="justify-center" />
               </div>
             </div>
           </div>
         </div>
+      )}
+
+      {/* OVERLAY CO-OP EM PARTIDA (ALIADOS, AVISOS E ESTADO ABATIDO) */}
+      {coopSnapshot && hud.estado === 'playing' && (
+        <>
+          <div
+            className="pointer-events-none fixed left-3 top-[132px] z-20 flex flex-col gap-1 lg:left-5 lg:top-[152px]"
+            data-testid="coop-hud-squad"
+          >
+            <div className="inline-flex w-fit items-center gap-1.5 border border-sky-400/45 bg-[#0f161f]/86 px-2 py-0.5 font-mono text-[9.5px] font-bold tracking-wider text-sky-200 uppercase">
+              <span>Sala {coopSnapshot.codigo}</span>
+              <span className="text-stone-400">· {coopSnapshot.jogadores.length}/4</span>
+            </div>
+            {coopSnapshot.jogadores
+              .filter((j) => j.id !== coopMeuId)
+              .map((j) => (
+                <div
+                  key={j.id}
+                  className="flex w-36 items-center justify-between gap-2 border border-stone-700/80 bg-[#12090b]/82 px-2 py-1"
+                >
+                  <div className="flex min-w-0 items-center gap-1.5">
+                    <span className="h-2 w-2 shrink-0 rounded-full" style={{ backgroundColor: j.corHex }} />
+                    <span className="truncate font-mono text-[10px] font-bold text-stone-100">{j.nome}</span>
+                  </div>
+                  <span
+                    className={`font-mono text-[9.5px] font-bold tabular-nums ${
+                      j.abatido ? 'text-amber-300' : 'text-stone-300'
+                    }`}
+                  >
+                    {j.abatido ? 'ABAT.' : `${j.vida}`}
+                  </span>
+                </div>
+              ))}
+          </div>
+
+          {coopAviso && (
+            <div className="pointer-events-none fixed top-20 left-1/2 z-30 -translate-x-1/2 border border-sky-400/60 bg-[#0e1620]/92 px-3 py-1 font-mono text-[10.5px] font-bold tracking-wider text-sky-100 uppercase">
+              {coopAviso}
+            </div>
+          )}
+
+          {coopSnapshot.jogadores.find((j) => j.id === coopMeuId)?.abatido && (
+            <div className="pointer-events-none fixed inset-x-0 bottom-24 z-30 flex justify-center px-4">
+              <div className="border border-amber-300 bg-[#2b1407]/94 px-5 py-2.5 text-center">
+                <div className="font-display text-lg font-bold tracking-[0.18em] text-amber-200 uppercase">
+                  Você foi abatido
+                </div>
+                <div className="font-mono text-[10px] tracking-wider text-stone-200 uppercase">
+                  Aguarde um aliado se aproximar para reanimar
+                </div>
+              </div>
+            </div>
+          )}
+        </>
+      )}
+
+      {/* PAINEL CO-OP ONLINE */}
+      {coopAberto && (
+        <PainelCoop
+          status={coopStatus}
+          snapshot={coopSnapshot}
+          meuId={coopMeuId}
+          codigoInicial={coopCodigoConvite}
+          andarPadrao={hud.andarId}
+          erro={coopErro}
+          onCriarSala={(nome, andarId) => coopRef.current?.criarSala(nome, andarId)}
+          onEntrarSala={(codigo, nome) => coopRef.current?.entrarSala(codigo, nome)}
+          onSelecionarAndar={(andarId) => coopRef.current?.selecionarAndar(andarId)}
+          onIniciarSala={() => coopRef.current?.iniciarPartida()}
+          onSairSala={sairDaSalaCoop}
+          onFechar={() => setCoopAberto(false)}
+        />
+      )}
+
+      {/* PAINEL DO GOOGLE DRIVE */}
+      {driveAberto && (
+        <PainelGoogleDrive
+          user={driveUser}
+          token={driveToken}
+          needsAuth={driveNeedsAuth}
+          isLoggingIn={driveLoggingIn}
+          authNotice={driveNotice}
+          onSignIn={handleDriveSignIn}
+          onLogout={handleDriveLogout}
+          onSessionExpired={handleDriveSessionExpired}
+          gerarLog={gerarLogTxt}
+          configAtual={hud.config}
+          onRestaurarConfig={handleRestaurarConfigDrive}
+          onFechar={() => setDriveAberto(false)}
+        />
       )}
     </div>
   );

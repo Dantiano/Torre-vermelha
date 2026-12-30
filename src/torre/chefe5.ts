@@ -294,6 +294,21 @@ export class ChefeAndar5 {
     return { danoAplicado: res.danoAplicado, derrotadoAgora: res.derrotadoAgora };
   }
 
+  aplicarEstadoRede(vida: number, vidaMax: number, abertura: number, avisoAtaque: boolean): void {
+    this.estadoInterno = {
+      ...this.estadoInterno,
+      vida: Math.max(0, Math.min(vidaMax, vida)),
+      vidaMax: Math.max(1, vidaMax),
+      abertura: Math.max(0, Math.min(1, abertura)),
+      derrotado: vida <= 0,
+    };
+    const frac = Math.max(0.001, this.estadoInterno.vida / this.estadoInterno.vidaMax);
+    this.barraFill.scale.x = frac;
+    this.barraFill.position.x = -1.15 * (1 - frac);
+    this.definirAvisoAtaque(avisoAtaque);
+    this.grupo.visible = !this.estadoInterno.derrotado;
+  }
+
   resetar(): void {
     this.estadoInterno = criarEstadoChefe5();
     this.hitFlashTimer = 0;

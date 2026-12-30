@@ -725,6 +725,7 @@ export class GerenciadorInimigos {
     arquetipo: ArquetipoInimigo,
     posJogador: THREE.Vector3,
     pontoForcado?: { x: number; z: number },
+    idForcado?: number,
   ): void {
     let melhorPonto = pontoForcado ?? PONTOS_SPAWN_INIMIGOS[0];
     if (!pontoForcado) {
@@ -768,7 +769,10 @@ export class GerenciadorInimigos {
       roughness: 0.16,
     });
 
-    const id = this.proximoId++;
+    const id = idForcado ?? this.proximoId++;
+    if (idForcado !== undefined && idForcado >= this.proximoId) {
+      this.proximoId = idForcado + 1;
+    }
     const grupo = new THREE.Group();
     grupo.userData.inimigoId = id;
     grupo.position.set(melhorPonto.x, isDrone ? 1.65 : 0, melhorPonto.z);
@@ -1714,6 +1718,90 @@ export class GerenciadorInimigos {
       dano: desferiuGolpe ? CONFIG.danoInimigo : 0,
       impactosRagdoll,
     };
+  }
+
+  /**
+   * Sincroniza os inimigos locais com o snapshot autoritativo do servidor Co-op,
+   * preservando hit flash, barras de vida e ragdoll real na morte.
+   */
+  sincronizarRede(
+    dt: number,
+    lista: readonly {
+      id: number;
+      arquetipo: ArquetipoInimigo;
+      x: number;
+      y: number;
+      z: number;
+      yaw: number;
+      vida: number;
+      vidaMax: number;
+      atacando: boolean;
+    }[],
+    camera: THREE.Camera,
+  ): void {
+    // Atualiza ragdolls ativos
+    for (let r = this.ragdolls.length - 1; r >= 0; r--) {
+      const p = this.ragdolls[r];
+      p.vida -= dt;
+      if (p.vida <= 0) {
+        this.liberarPecaRagdoll(p);
+        this.ragdolls.splice(r, 1);
+        continue;
+      }
+      simularCorpoRagdoll(p.sim, dt);
+      p.obj.position.set(p.sim.x, p.sim.y, p.sim.z);
+      p.obj.rotation.set(p.sim.rx, p.sim.ry, p.sim.rz);
+      if (p.vida < 0.35) {
+        const s = Math.max(0.02, (p.vida / 0.35) * p.escalaInicial);
+        p.obj.scale.setScalar(s);
+      }
+    }
+
+    const idsRede = new Set(lista.map((e) => e.id));
+    for (let i = this.ativos.length - 1; i >= 0; i--) {
+      const local = this.ativos[i];
+      if (!idsRede.has(local.id)) {
+        this.ativos.splice(i, 1);
+        this.detonarRagdoll(local, 0, -1);
+      }
+    }
+
+    const tmpPos = new THREE.Vector3();
+    for (const rem of lista) {
+      let local = this.ativos.find((e) => e.id === rem.id);
+      if (!local) {
+        tmpPos.set(rem.x, 0, rem.z);
+        this.spawnar(rem.arquetipo, tmpPos, { x: rem.x, z: rem.z }, rem.id);
+        local = this.ativos.find((e) => e.id === rem.id);
+        if (!local) continue;
+      }
+
+      const t = Math.min(1, dt * 13);
+      local.pos.x += (rem.x - local.pos.x) * t;
+      local.pos.z += (rem.z - local.pos.z) * t;
+      local.yawAtual = interpolarAngulo(local.yawAtual, rem.yaw, 14, dt);
+      local.grupo.position.set(local.pos.x, rem.arquetipo === 'drone' ? rem.y : 0, local.pos.z);
+      local.grupo.rotation.y = local.yawAtual;
+
+      local.vida = rem.vida;
+      local.vidaMax = rem.vidaMax;
+      const frac = Math.max(0.001, Math.min(1, rem.vida / Math.max(1, rem.vidaMax)));
+      local.barraVidaFill.scale.x = frac;
+      local.barraVidaFill.position.x = -0.36 * (1 - frac);
+      local.barraVidaFill.parent?.lookAt(camera.position);
+
+      if (local.hitFlashTimer > 0) {
+        local.hitFlashTimer = Math.max(0, local.hitFlashTimer - dt);
+        if (local.hitFlashTimer <= 0) {
+          local.corpoMat.emissive.setHex(0x000000);
+          local.corpoMat.emissiveIntensity = 0;
+        }
+      }
+
+      local.estado = rem.atacando ? 'aviso' : 'aproximar';
+      const alturaCentro = rem.arquetipo === 'drone' ? rem.y : rem.arquetipo === 'investida' ? 1.1 : 1.0;
+      local.centro.set(local.pos.x, alturaCentro, local.pos.z);
+    }
   }
 
   limpar(): void {

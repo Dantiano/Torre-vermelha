@@ -45,6 +45,7 @@ interface Props {
   onAbrirEditorHud: () => void;
   onAbaMudar?: (aba: AbaConfig) => void;
   onGerarLog: () => string;
+  onAbrirDrive: () => void;
   onRestaurar: () => void;
   onFechar: () => void;
 }
@@ -196,6 +197,7 @@ export function PainelConfiguracoes({
   onAbrirEditorHud,
   onAbaMudar,
   onGerarLog,
+  onAbrirDrive,
   onRestaurar,
   onFechar,
 }: Props) {
@@ -1086,7 +1088,7 @@ export function PainelConfiguracoes({
           )}
 
           <div className="flex flex-wrap items-center gap-2">
-            <BotaoExportarLog gerarLog={onGerarLog} compacto />
+            <BotaoExportarLog gerarLog={onGerarLog} onAbrirDrive={onAbrirDrive} compacto />
             <button
               type="button"
               onClick={onFechar}

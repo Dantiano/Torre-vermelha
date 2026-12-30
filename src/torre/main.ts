@@ -32,6 +32,8 @@ import { SistemaCalor } from './calor';
 import { AudioTorre } from './audio';
 import { GerenciadorControles } from './controles';
 import { TelemetriaSessao, coletarInfoDispositivo } from './telemetria';
+import { GerenciadorAliados3D } from './aliado3d';
+import type { EventoSalaCoop, MensagemClienteCoop, SnapshotSalaCoop } from './coopProtocolo';
 import {
   CONFIG_PADRAO,
   ConfiguracoesJogo,
@@ -50,6 +52,7 @@ import {
   clonarOffsetsHudPadrao,
   restaurarHudPadrao,
   salvarConfiguracoes,
+  sanitizarConfiguracoes,
 } from './configuracoes';
 
 export interface SnapshotHUD {
@@ -172,6 +175,24 @@ export class MotorTorreVermelha {
   private ultimoUsarSombras = false;
   private readonly telemetria = new TelemetriaSessao();
   private readonly gpuRenderer: string;
+  private readonly aliados3d: GerenciadorAliados3D;
+  private modoCoop = false;
+  private coopMeuId: string | null = null;
+  private coopSnapshot: SnapshotSalaCoop | null = null;
+  private coopAbatido = false;
+  private coopOnEstadoJogador?: (estado: {
+    x: number;
+    y: number;
+    z: number;
+    yaw: number;
+    pitch: number;
+    armaId: IdArma;
+    deslizando: boolean;
+    calorPct: number;
+  }) => void;
+  private coopOnTiroJogador?: (
+    payload: Omit<Extract<MensagemClienteCoop, { tipo: 'player:tiro' }>, 'tipo'>
+  ) => void;
 
   constructor(container: HTMLElement, onHUD: (snap: SnapshotHUD) => void) {
     this.container = container;
@@ -219,6 +240,7 @@ export class MotorTorreVermelha {
     this.atualizarCoresBaseTema('b1');
     this.arma = new ArmaPistola(this.camera, this.scene);
     this.inimigos = new GerenciadorInimigos(this.scene, this.isSoftwareGl);
+    this.aliados3d = new GerenciadorAliados3D(this.scene);
 
     this.controles = new GerenciadorControles(this.renderer.domElement, {
       onPausar: () => {
@@ -557,6 +579,15 @@ export class MotorTorreVermelha {
     this.aplicarConfiguracoes({ ...CONFIG_PADRAO, hudOffsets: clonarOffsetsHudPadrao() }, true);
   }
 
+  aplicarConfiguracoesCompletas(entrada: unknown): void {
+    const objeto =
+      entrada && typeof entrada === 'object' && !Array.isArray(entrada)
+        ? (entrada as Partial<ConfiguracoesJogo>)
+        : null;
+    const sanitizada = sanitizarConfiguracoes(objeto);
+    this.aplicarConfiguracoes(sanitizada, true);
+  }
+
   private aplicarConfiguracoes(cfg: ConfiguracoesJogo, persistir: boolean): void {
     this.config = cfg;
     if (persistir) {
@@ -822,18 +853,18 @@ export class MotorTorreVermelha {
     const mov = this.jogador.atualizar(
       dt,
       {
-        moverX: entrada.moverX,
-        moverY: entrada.moverY,
+        moverX: this.modoCoop && this.coopAbatido ? 0 : entrada.moverX,
+        moverY: this.modoCoop && this.coopAbatido ? 0 : entrada.moverY,
         deltaYaw: yawAplicado,
         deltaPitch: pitchAplicado,
-        mirandoAds: this.mirandoAds,
+        mirandoAds: this.modoCoop && this.coopAbatido ? false : this.mirandoAds,
         fovAds: cfgArma.fovAds,
         fovBase: this.config.fovBase,
         fovDinamico: this.config.fovDinamico,
         fovAdsZoom: this.config.fovAdsZoom,
         balancoCamera: this.config.balancoCamera,
         tremorCamera: this.config.tremorCamera,
-        deslizar: entrada.deslizar,
+        deslizar: this.modoCoop && this.coopAbatido ? false : entrada.deslizar,
       },
       this.camera,
       this.chefe5 && !this.chefe5.estado.derrotado ? [OBSTACULO_PLATAFORMA_CHEFE_5] : undefined,
@@ -842,13 +873,26 @@ export class MotorTorreVermelha {
       this.audio.tocarDeslize();
     }
 
+    if (this.modoCoop && this.coopOnEstadoJogador) {
+      this.coopOnEstadoJogador({
+        x: this.jogador.pos.x,
+        y: this.jogador.pos.y,
+        z: this.jogador.pos.z,
+        yaw: this.jogador.yaw,
+        pitch: this.jogador.pitch,
+        armaId: cfgArma.id,
+        deslizando: this.jogador.deslizando,
+        calorPct: this.calor.bonusPercentual,
+      });
+    }
+
     const caiuCalor = this.calor.atualizar(dt, this.jogador.emMovimentoParaCalor);
     if (caiuCalor) {
       this.audio.tocarQuedaCalor();
     }
 
     // Disparo da arma ativa (suporta 6 bagos simultâneos na SG-12 e pontos fracos do Chefe 5)
-    if (entrada.atirar) {
+    if (entrada.atirar && !(this.modoCoop && this.coopAbatido)) {
       const alvos = this.inimigos.vivosParaRaycast.map((i) => ({
         id: i.id,
         centro: i.centro,
@@ -882,25 +926,43 @@ export class MotorTorreVermelha {
               const pf = Boolean(ac.pontoFraco);
               const vulneravel = pf && this.chefe5.estado.abertura >= 0.45;
               if (vulneravel) acertouPontoFracoChefe = true;
-              const resChefe = this.chefe5.aplicarDano(danoPorProjetil, pf);
-              this.telemetria.registrarAcertoChefe(
-                cfgAndar.id,
-                cfgAndar.nome,
-                vulneravel,
-                resChefe.danoAplicado,
-              );
-              if (resChefe.derrotadoAgora) {
-                this.abateFlash = 1;
-                this.criticoCalorFlash = 1;
-                this.pulsoLuzCalor = 1;
-                this.hitstopTimer = 0.09;
-                this.ultimoEventoCalor = 'NÚCLEO DESTRUÍDO';
-                this.arma.emitirOndaChoque(this.chefe5.centro, CONFIG_CHEFE_5.corPontoFraco, this.camera);
-                this.arma.emitirFaiscas(this.chefe5.centro, 42, CONFIG_CHEFE_5.corPontoFraco);
-                this.audio.tocarAbate(true);
-              } else if (vulneravel) {
-                this.ultimoEventoCalor = `CRÍTICO · ${resChefe.danoAplicado}`;
-                this.criticoCalorFlash = Math.max(this.criticoCalorFlash, 0.55);
+              if (this.modoCoop) {
+                this.coopOnTiroJogador?.({
+                  armaId: cfgArma.id,
+                  origemX: this.camera.position.x,
+                  origemY: this.camera.position.y,
+                  origemZ: this.camera.position.z,
+                  dirX: 0,
+                  dirY: 0,
+                  dirZ: -1,
+                  acertouChefe: true,
+                  pontoFracoChefe: vulneravel,
+                });
+                if (vulneravel) {
+                  this.ultimoEventoCalor = 'CRÍTICO';
+                  this.criticoCalorFlash = Math.max(this.criticoCalorFlash, 0.55);
+                }
+              } else {
+                const resChefe = this.chefe5.aplicarDano(danoPorProjetil, pf);
+                this.telemetria.registrarAcertoChefe(
+                  cfgAndar.id,
+                  cfgAndar.nome,
+                  vulneravel,
+                  resChefe.danoAplicado,
+                );
+                if (resChefe.derrotadoAgora) {
+                  this.abateFlash = 1;
+                  this.criticoCalorFlash = 1;
+                  this.pulsoLuzCalor = 1;
+                  this.hitstopTimer = 0.09;
+                  this.ultimoEventoCalor = 'NÚCLEO DESTRUÍDO';
+                  this.arma.emitirOndaChoque(this.chefe5.centro, CONFIG_CHEFE_5.corPontoFraco, this.camera);
+                  this.arma.emitirFaiscas(this.chefe5.centro, 42, CONFIG_CHEFE_5.corPontoFraco);
+                  this.audio.tocarAbate(true);
+                } else if (vulneravel) {
+                  this.ultimoEventoCalor = `CRÍTICO · ${resChefe.danoAplicado}`;
+                  this.criticoCalorFlash = Math.max(this.criticoCalorFlash, 0.55);
+                }
               }
             } else {
               danoPorInimigo.set(ac.inimigoId, (danoPorInimigo.get(ac.inimigoId) ?? 0) + danoPorProjetil);
@@ -911,42 +973,69 @@ export class MotorTorreVermelha {
           this.audio.tocarAcerto(acertouPontoFracoChefe || this.calor.bonus >= 0.3 || cfgArma.id === 'sr20');
 
           for (const [inimigoId, danoTotal] of danoPorInimigo) {
-            const res = this.inimigos.aplicarDano(inimigoId, danoTotal, this.jogador.pos);
-            if (res.morreu) {
-              this.abates += 1;
-              const emMov = this.jogador.emMovimentoParaCalor;
-              if (emMov) this.abatesEmMovimento += 1;
-              const subiuCalor = this.calor.registrarAbate(emMov);
-              this.telemetria.registrarAbate(cfgAndar.id, cfgAndar.nome, this.calor.bonusPercentual);
-              const criticoCalor = emMov || this.calor.bonus >= 0.2;
-              this.abateFlash = 1;
-              this.hitstopTimer = criticoCalor ? 0.056 : 0.04;
-              this.audio.tocarAbate(subiuCalor || criticoCalor);
+            if (this.modoCoop) {
+              this.coopOnTiroJogador?.({
+                armaId: cfgArma.id,
+                origemX: this.camera.position.x,
+                origemY: this.camera.position.y,
+                origemZ: this.camera.position.z,
+                dirX: 0,
+                dirY: 0,
+                dirZ: -1,
+                alvoInimigoId: inimigoId,
+              });
+              const resVis = this.inimigos.aplicarDano(inimigoId, 0, this.jogador.pos);
+              if (resVis.pos) {
+                this.arma.emitirFaiscas(resVis.pos, 8, 0xffc83d);
+              }
+            } else {
+              const res = this.inimigos.aplicarDano(inimigoId, danoTotal, this.jogador.pos);
+              if (res.morreu) {
+                this.abates += 1;
+                const emMov = this.jogador.emMovimentoParaCalor;
+                if (emMov) this.abatesEmMovimento += 1;
+                const subiuCalor = this.calor.registrarAbate(emMov);
+                this.telemetria.registrarAbate(cfgAndar.id, cfgAndar.nome, this.calor.bonusPercentual);
+                const criticoCalor = emMov || this.calor.bonus >= 0.2;
+                this.abateFlash = 1;
+                this.hitstopTimer = criticoCalor ? 0.056 : 0.04;
+                this.audio.tocarAbate(subiuCalor || criticoCalor);
 
-              if (criticoCalor) {
-                this.criticoCalorFlash = 1;
-                this.pulsoLuzCalor = 1;
-                this.ultimoEventoCalor =
-                  subiuCalor && this.calor.bonusPercentual >= 50
-                    ? 'CALOR MÁX · +50%'
-                    : subiuCalor
-                      ? `+10% CALOR · CRÍTICO`
-                      : `CRÍTICO · +${this.calor.bonusPercentual}%`;
-                this.jogador.aplicarKickCalor();
-                this.arma.acionarPulsoCalor();
-                if (res.pos) {
-                  this.arma.emitirOndaChoque(res.pos, 0xffc83d, this.camera);
-                  this.arma.emitirFaiscas(res.pos, 26, 0xffd045);
-                }
-              } else {
-                this.jogador.adicionarTrauma(0.28);
-                if (res.pos) {
-                  this.arma.emitirOndaChoque(res.pos, 0xff3b30, this.camera);
-                  this.arma.emitirFaiscas(res.pos, 16, 0xff4536);
+                if (criticoCalor) {
+                  this.criticoCalorFlash = 1;
+                  this.pulsoLuzCalor = 1;
+                  this.ultimoEventoCalor =
+                    subiuCalor && this.calor.bonusPercentual >= 50
+                      ? 'CALOR MÁX · +50%'
+                      : subiuCalor
+                        ? `+10% CALOR · CRÍTICO`
+                        : `CRÍTICO · +${this.calor.bonusPercentual}%`;
+                  this.jogador.aplicarKickCalor();
+                  this.arma.acionarPulsoCalor();
+                  if (res.pos) {
+                    this.arma.emitirOndaChoque(res.pos, 0xffc83d, this.camera);
+                    this.arma.emitirFaiscas(res.pos, 26, 0xffd045);
+                  }
+                } else {
+                  this.jogador.adicionarTrauma(0.28);
+                  if (res.pos) {
+                    this.arma.emitirOndaChoque(res.pos, 0xff3b30, this.camera);
+                    this.arma.emitirFaiscas(res.pos, 16, 0xff4536);
+                  }
                 }
               }
             }
           }
+        } else if (this.modoCoop) {
+          this.coopOnTiroJogador?.({
+            armaId: cfgArma.id,
+            origemX: this.camera.position.x,
+            origemY: this.camera.position.y,
+            origemZ: this.camera.position.z,
+            dirX: 0,
+            dirY: 0,
+            dirZ: -1,
+          });
         }
       }
     }
@@ -960,6 +1049,21 @@ export class MotorTorreVermelha {
       pitchAplicado,
       this.mirandoAds,
     );
+
+    if (this.modoCoop && this.coopSnapshot) {
+      this.aliados3d.sincronizar(this.coopSnapshot.jogadores, this.coopMeuId, dt);
+      this.inimigos.sincronizarRede(dt, this.coopSnapshot.inimigos, this.camera);
+      if (this.chefe5 && this.coopSnapshot.chefe) {
+        this.chefe5.atualizar(dt, this.jogador.pos, this.camera);
+        this.chefe5.aplicarEstadoRede(
+          this.coopSnapshot.chefe.vida,
+          this.coopSnapshot.chefe.vidaMax,
+          this.coopSnapshot.chefe.abertura,
+          this.coopSnapshot.chefe.avisoAtaque,
+        );
+      }
+      return;
+    }
 
     // Spawn de inimigos conforme o andar (ou drones Vespa de escolta no Chefe 5)
     this.spawnTimer -= dt;
@@ -1216,6 +1320,149 @@ export class MotorTorreVermelha {
     }
   };
 
+  definirCallbacksCoop(callbacks: {
+    onEstadoJogador?: (estado: {
+      x: number;
+      y: number;
+      z: number;
+      yaw: number;
+      pitch: number;
+      armaId: IdArma;
+      deslizando: boolean;
+      calorPct: number;
+    }) => void;
+    onTiroJogador?: (
+      payload: Omit<Extract<MensagemClienteCoop, { tipo: 'player:tiro' }>, 'tipo'>
+    ) => void;
+  }): void {
+    this.coopOnEstadoJogador = callbacks.onEstadoJogador;
+    this.coopOnTiroJogador = callbacks.onTiroJogador;
+  }
+
+  aplicarEstadoCoop(snapshot: SnapshotSalaCoop, meuId: string): void {
+    const faseAnterior = this.coopSnapshot?.fase ?? null;
+    const andarAnterior = this.andarAtualId;
+    this.modoCoop = true;
+    this.coopMeuId = meuId;
+    this.coopSnapshot = snapshot;
+
+    const eu = snapshot.jogadores.find((j) => j.id === meuId);
+    if (eu) {
+      this.jogador.vida = eu.vida;
+      this.coopAbatido = eu.abatido;
+    }
+    this.abates = snapshot.abates;
+
+    if (snapshot.andarId !== andarAnterior) {
+      this.selecionarAndar(snapshot.andarId);
+    }
+
+    if (snapshot.fase === 'playing' && faseAnterior !== 'playing') {
+      const cfgAndar = obterConfigAndar(snapshot.andarId);
+      this.estado = 'playing';
+      this.jogador.resetar();
+      if (eu) {
+        this.jogador.pos.x = eu.x;
+        this.jogador.pos.z = eu.z;
+        this.jogador.vida = eu.vida;
+      }
+      this.arma.resetar(this.arma.armaId);
+      this.arma.viewModel.visible = true;
+      this.controles.limparEstados();
+      this.inimigos.limpar();
+      this.aliados3d.limpar();
+      this.garantirChefe5(cfgAndar.ehChefe);
+      this.calor.resetar();
+      this.abatesEmMovimento = 0;
+      this.tempoPartida = 0;
+      this.ultimoEventoCalor = '';
+      this.audio.desbloquear();
+      this.telemetria.registrarInicioAndar(snapshot.andarId, cfgAndar.nome);
+      this.sincronizarDatasetEstado();
+      this.emitirHUD(true);
+    } else if (
+      (snapshot.fase === 'floor_clear' || snapshot.fase === 'victory' || snapshot.fase === 'defeat') &&
+      faseAnterior === 'playing'
+    ) {
+      this.estado = snapshot.fase;
+      this.controles.sairPointerLock();
+      this.controles.limparEstados();
+      this.audio.tocarResultado(snapshot.fase === 'victory' || snapshot.fase === 'floor_clear');
+      this.sincronizarDatasetEstado();
+      this.emitirHUD(true);
+    }
+  }
+
+  aplicarEventoCoop(ev: EventoSalaCoop): void {
+    if (!this.modoCoop) return;
+    if (ev.evento === 'inimigo_morto') {
+      const ehMeu = ev.jogadorId === this.coopMeuId;
+      if (ehMeu) {
+        const emMov = this.jogador.emMovimentoParaCalor;
+        if (emMov) this.abatesEmMovimento += 1;
+        this.calor.registrarAbate(emMov);
+        this.abateFlash = 1;
+        this.criticoCalorFlash = Math.max(this.criticoCalorFlash, emMov ? 1 : 0.4);
+        this.pulsoLuzCalor = emMov ? 0.9 : 0.35;
+        this.ultimoEventoCalor = emMov ? '+10% CALOR · ABATE' : 'ABATE CONFIRMADO';
+        this.audio.tocarAbate(emMov);
+      }
+      if (ev.pos) {
+        this.arma.emitirOndaChoque(new THREE.Vector3(ev.pos.x, ev.pos.y, ev.pos.z), ehMeu ? 0xffc83d : 0xff4536, this.camera);
+        this.arma.emitirFaiscas(new THREE.Vector3(ev.pos.x, ev.pos.y, ev.pos.z), 18, 0xffd045);
+      }
+      return;
+    }
+
+    if (ev.evento === 'dano_jogador' && ev.jogadorId === this.coopMeuId) {
+      this.pulsoLuzDano = 1;
+      this.arma.acionarFlinchDano();
+      if (ev.pos) {
+        const dx = ev.pos.x - this.jogador.pos.x;
+        const dz = ev.pos.z - this.jogador.pos.z;
+        const angMundo = Math.atan2(-dx, -dz);
+        this.ultimoAnguloDanoDeg = (-(angMundo - this.jogador.yaw) * 180) / Math.PI;
+      } else {
+        this.ultimoAnguloDanoDeg = 0;
+      }
+      this.audio.tocarDanoJogador();
+      return;
+    }
+
+    if (ev.evento === 'chefe_ataque' && ev.pos) {
+      const origem = new THREE.Vector3(ev.pos.x, ev.pos.y, ev.pos.z);
+      this.arma.emitirFaiscas(origem, 10, 0xffd045);
+      this.chefe5?.acionarDisparoTorreta();
+      if (ev.jogadorId === this.coopMeuId) {
+        this.arma.emitirTracadorExterno(origem, this.jogador.pos.clone());
+      }
+      return;
+    }
+
+    if (ev.evento === 'reanimado' && ev.jogadorId === this.coopMeuId) {
+      this.coopAbatido = false;
+      this.audio.tocarResultado(true);
+      this.ultimoEventoCalor = 'REANIMADO!';
+      this.criticoCalorFlash = 0.85;
+      return;
+    }
+
+    if (ev.evento === 'tiro_aliado' && ev.pos) {
+      const origem = new THREE.Vector3(ev.pos.x, ev.pos.y - 0.15, ev.pos.z);
+      this.arma.emitirFaiscas(origem, 3, 0xffd045);
+    }
+  }
+
+  sairDoCoop(): void {
+    this.modoCoop = false;
+    this.coopMeuId = null;
+    this.coopSnapshot = null;
+    this.coopAbatido = false;
+    this.aliados3d.limpar();
+    this.inimigos.limpar();
+    this.voltarAoTitulo();
+  }
+
   descartar(): void {
     this.desmontado = true;
     cancelAnimationFrame(this.frameId);
@@ -1227,6 +1474,7 @@ export class MotorTorreVermelha {
     this.controles.descartar();
     this.arma.descartar(this.scene, this.camera);
     this.inimigos.descartar();
+    this.aliados3d.descartar();
     this.descartarChefe5();
     this.sala.descartar();
     this.audio.descartar();
