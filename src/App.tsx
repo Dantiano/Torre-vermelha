@@ -447,7 +447,7 @@ export default function App() {
             {/* Emblema SVG customizado Torre Vermelha */}
             <svg
               viewBox="0 0 460 112"
-              className="w-[260px] drop-shadow-[0_10px_28px_rgba(0,0,0,0.9)] sm:w-[410px]"
+              className="w-[220px] drop-shadow-[0_10px_28px_rgba(0,0,0,0.9)] sm:w-[270px] lg:w-[410px]"
               role="img"
               aria-label="Torre Vermelha"
             >
@@ -484,11 +484,11 @@ export default function App() {
             </svg>
 
             {/* Seletor de Andar / Chefe com prévia 3D ao vivo */}
-            <div className="pointer-events-auto flex flex-col gap-1.5" data-testid="floor-selector">
-              <div className="font-mono text-[10px] font-bold tracking-[0.2em] text-stone-300/85 uppercase hud-text-shadow">
+            <div className="pointer-events-auto flex flex-col gap-1" data-testid="floor-selector">
+              <div className="font-mono text-[9.5px] font-bold tracking-[0.18em] text-stone-300/85 uppercase hud-text-shadow lg:text-[10px]">
                 Selecionar Andar · {hud.andarSubtitulo}
               </div>
-              <div className="flex flex-wrap gap-1.5 sm:flex-nowrap">
+              <div className="flex flex-wrap gap-1 sm:flex-nowrap lg:gap-1.5">
                 {ANDARES_CAMPANHA.map((andar) => {
                   const ativo = andar.id === hud.andarId;
                   return (
@@ -499,7 +499,7 @@ export default function App() {
                       aria-label={`Selecionar andar ${andar.numero} ${andar.nome}`}
                       data-floor-id={andar.id}
                       onClick={(e) => selecionarAndar(andar.id, e)}
-                      className={`industrial-clip-sm whitespace-nowrap border px-2.5 py-1.5 font-mono text-[10px] font-bold tracking-[0.12em] uppercase transition-colors sm:px-3 sm:text-[11px] ${
+                      className={`industrial-clip-sm whitespace-nowrap border px-2 py-1 font-mono text-[9.5px] font-bold tracking-[0.08em] uppercase transition-colors lg:px-3 lg:py-1.5 lg:text-[11px] lg:tracking-[0.12em] ${
                         ativo
                           ? 'bg-[#1a0d10]/95 text-white'
                           : 'border-stone-600/70 bg-[#12090b]/82 text-stone-300 hover:border-stone-300 hover:text-white'
@@ -513,21 +513,21 @@ export default function App() {
               </div>
             </div>
 
-            <div className="flex flex-wrap items-center gap-3">
+            <div className="flex flex-wrap items-center gap-2 lg:gap-3">
               <button
                 type="button"
                 data-start="true"
                 onClick={iniciar}
-                className="industrial-clip-sm pointer-events-auto flex items-center gap-3 border border-red-400 bg-red-600 px-8 py-3 font-display text-lg font-bold tracking-[0.22em] text-white uppercase shadow-[0_10px_30px_rgba(220,38,38,0.4)] transition-colors hover:bg-red-500 active:bg-red-700"
+                className="industrial-clip-sm pointer-events-auto flex items-center gap-2 border border-red-400 bg-red-600 px-5 py-2 font-display text-sm font-bold tracking-[0.18em] text-white uppercase shadow-[0_10px_30px_rgba(220,38,38,0.4)] transition-colors hover:bg-red-500 active:bg-red-700 lg:gap-3 lg:px-8 lg:py-3 lg:text-lg lg:tracking-[0.22em]"
               >
-                <Play className="h-5 w-5 fill-current" />
+                <Play className="h-4 w-4 fill-current lg:h-5 lg:w-5" />
                 <span>{hud.andarEhChefe ? 'Enfrentar Chefe' : `Iniciar · 0${hud.andarNumero}`}</span>
               </button>
               <button
                 type="button"
                 onClick={abrirConfiguracoes}
                 aria-label="Abrir configurações"
-                className="industrial-clip-sm pointer-events-auto flex items-center gap-2.5 border border-red-500/50 bg-[#12090b]/88 px-5 py-3 font-display text-sm font-bold tracking-[0.18em] text-stone-100 uppercase transition-colors hover:border-amber-300/80 hover:text-amber-200"
+                className="industrial-clip-sm pointer-events-auto flex items-center gap-2 border border-red-500/50 bg-[#12090b]/88 px-3.5 py-2 font-display text-xs font-bold tracking-[0.14em] text-stone-100 uppercase transition-colors hover:border-amber-300/80 hover:text-amber-200 lg:gap-2.5 lg:px-5 lg:py-3 lg:text-sm lg:tracking-[0.18em]"
               >
                 <Settings className="h-4 w-4" />
                 <span>Configurações</span>
@@ -538,9 +538,9 @@ export default function App() {
             </div>
           </div>
 
-          <div className="flex flex-wrap items-center justify-between gap-2 font-mono text-[11px] tracking-wider text-stone-300/85 uppercase hud-text-shadow">
-            <span>WASD Mover · 1-2/Scroll Trocar Arma · Botão Dir./V Mira · Clique/F Atirar · Shift/Espaço Deslizar</span>
-            <span style={{ color: hud.andarCorHex }}>
+          <div className="flex flex-wrap items-center justify-between gap-1.5 font-mono text-[9.5px] tracking-wider text-stone-300/85 uppercase hud-text-shadow lg:text-[11px]">
+            <span className="truncate">WASD Mover · 1-2 Trocar · Dir./V Mira · Clique/F Atirar · Shift/Espaço Deslizar</span>
+            <span className="whitespace-nowrap" style={{ color: hud.andarCorHex }}>
               0{hud.andarNumero} {hud.andarNome} · {hud.andarSubtitulo}
             </span>
           </div>
@@ -704,7 +704,7 @@ export default function App() {
               )}
 
               <div
-                className={`industrial-clip-sm border px-3 py-1.5 transition-colors ${
+                className={`industrial-clip-sm border px-2.5 py-1 transition-colors lg:px-3 lg:py-1.5 ${
                   hud.criticoCalorFlash > 0.15
                     ? 'border-amber-200 bg-[#3a1f0a]/92'
                     : calorAtivo
@@ -715,7 +715,7 @@ export default function App() {
                   transform: hud.criticoCalorFlash > 0.08 ? `scale(${1 + hud.criticoCalorFlash * 0.08})` : undefined,
                 }}
               >
-                <div className="flex items-center justify-between gap-3">
+                <div className="flex items-center justify-between gap-2 lg:gap-3">
                   <span className="font-mono text-[10px] font-bold tracking-[0.22em] text-amber-300/90 uppercase">
                     Calor
                   </span>
@@ -837,23 +837,24 @@ export default function App() {
             </div>
           )}
 
-          {/* Cluster superior direito: FPS + Botões utilitários */}
+          {/* Cluster superior direito: Botões utilitários + FPS (embaixo em telas estreitas para não cobrir Calor) */}
           {(utilitariosVisiveis || cfgHud.mostrarFps) && (
             <div
               style={styleUtilitarios}
-              className={`absolute z-10 flex items-center gap-1.5 ${
+              className={`absolute z-10 flex flex-col-reverse items-end gap-1 lg:flex-row lg:items-center lg:gap-1.5 ${
                 somentePreviaHud || modoEdicaoHud ? 'pointer-events-none' : 'pointer-events-auto'
               }`}
             >
               {cfgHud.mostrarFps && (
                 <div
                   data-testid="hud-fps"
-                  className="mr-1 font-mono text-xs font-bold tracking-wider text-stone-200/90 tabular-nums hud-text-shadow"
+                  className="font-mono text-[10px] font-bold tracking-wider text-stone-200/90 tabular-nums hud-text-shadow lg:mr-1 lg:text-xs"
                 >
                   {hud.fps} FPS
                 </div>
               )}
 
+              <div className="flex items-center gap-1 lg:gap-1.5">
               {cfgHud.hudMostrarUtilitarios && (
                 <>
                   <button
@@ -865,13 +866,13 @@ export default function App() {
                       e.currentTarget.blur();
                       motorRef.current?.alternarMiraAssistida();
                     }}
-                    className={`flex h-9 w-9 items-center justify-center border ${
+                    className={`flex h-8 w-8 items-center justify-center border lg:h-9 lg:w-9 ${
                       hud.miraAssistida
                         ? 'border-amber-400/75 bg-amber-500/20 text-amber-200'
                         : 'border-red-500/35 bg-[#12090b]/85 text-stone-400'
                     }`}
                   >
-                    <Crosshair className="h-4 w-4" />
+                    <Crosshair className="h-3.5 w-3.5 lg:h-4 lg:w-4" />
                   </button>
 
                   <button
@@ -883,13 +884,13 @@ export default function App() {
                       e.currentTarget.blur();
                       atualizarConfig('controlesToqueAuto', mostrarToque ? 'oculto' : 'sempre');
                     }}
-                    className={`flex h-9 w-9 items-center justify-center border ${
+                    className={`flex h-8 w-8 items-center justify-center border lg:h-9 lg:w-9 ${
                       mostrarToque
                         ? 'border-red-400/75 bg-red-600/25 text-red-100'
                         : 'border-red-500/35 bg-[#12090b]/85 text-stone-300'
                     }`}
                   >
-                    <Gamepad2 className="h-4 w-4" />
+                    <Gamepad2 className="h-3.5 w-3.5 lg:h-4 lg:w-4" />
                   </button>
 
                   <button
@@ -901,9 +902,9 @@ export default function App() {
                       e.currentTarget.blur();
                       motorRef.current?.alternarMudo();
                     }}
-                    className="flex h-9 w-9 items-center justify-center border border-red-500/35 bg-[#12090b]/85 text-stone-200 hover:border-red-400"
+                    className="flex h-8 w-8 items-center justify-center border border-red-500/35 bg-[#12090b]/85 text-stone-200 hover:border-red-400 lg:h-9 lg:w-9"
                   >
-                    {hud.mutado ? <VolumeX className="h-4 w-4" /> : <Volume2 className="h-4 w-4" />}
+                    {hud.mutado ? <VolumeX className="h-3.5 w-3.5 lg:h-4 lg:w-4" /> : <Volume2 className="h-3.5 w-3.5 lg:h-4 lg:w-4" />}
                   </button>
 
                   <button
@@ -912,9 +913,9 @@ export default function App() {
                     aria-label="Abrir configurações"
                     title="Configurações"
                     onClick={abrirConfiguracoes}
-                    className="flex h-9 w-9 items-center justify-center border border-red-500/35 bg-[#12090b]/85 text-stone-200 hover:border-amber-300"
+                    className="flex h-8 w-8 items-center justify-center border border-red-500/35 bg-[#12090b]/85 text-stone-200 hover:border-amber-300 lg:h-9 lg:w-9"
                   >
-                    <Settings className="h-4 w-4" />
+                    <Settings className="h-3.5 w-3.5 lg:h-4 lg:w-4" />
                   </button>
 
                   <button
@@ -926,9 +927,9 @@ export default function App() {
                       e.currentTarget.blur();
                       motorRef.current?.iniciarPartida(!mostrarToque);
                     }}
-                    className="flex h-9 w-9 items-center justify-center border border-red-500/35 bg-[#12090b]/85 text-stone-200 hover:border-red-400"
+                    className="flex h-8 w-8 items-center justify-center border border-red-500/35 bg-[#12090b]/85 text-stone-200 hover:border-red-400 lg:h-9 lg:w-9"
                   >
-                    <RotateCcw className="h-4 w-4" />
+                    <RotateCcw className="h-3.5 w-3.5 lg:h-4 lg:w-4" />
                   </button>
 
                   <button
@@ -940,9 +941,9 @@ export default function App() {
                       e.currentTarget.blur();
                       motorRef.current?.pausar();
                     }}
-                    className="flex h-9 w-9 items-center justify-center border border-red-500/35 bg-[#12090b]/85 text-stone-200 hover:border-red-400"
+                    className="flex h-8 w-8 items-center justify-center border border-red-500/35 bg-[#12090b]/85 text-stone-200 hover:border-red-400 lg:h-9 lg:w-9"
                   >
-                    <Pause className="h-4 w-4" />
+                    <Pause className="h-3.5 w-3.5 lg:h-4 lg:w-4" />
                   </button>
                 </>
               )}
@@ -957,11 +958,12 @@ export default function App() {
                     e.currentTarget.blur();
                     motorRef.current?.pausar();
                   }}
-                  className="flex h-9 w-9 items-center justify-center border border-red-500/45 bg-[#12090b]/85 text-stone-200 hover:border-amber-300"
+                  className="flex h-8 w-8 items-center justify-center border border-red-500/45 bg-[#12090b]/85 text-stone-200 hover:border-amber-300 lg:h-9 lg:w-9"
                 >
-                  <Pause className="h-4 w-4" />
+                  <Pause className="h-3.5 w-3.5 lg:h-4 lg:w-4" />
                 </button>
               )}
+              </div>
             </div>
           )}
 
@@ -1270,16 +1272,16 @@ export default function App() {
 
       {/* MODAL DE PAUSA */}
       {hud.estado === 'paused' && !configAberto && !modoEdicaoHud && (
-        <div className="fixed inset-0 z-40 flex items-center justify-center bg-black/72 p-4">
-          <div className="industrial-panel industrial-clip w-full max-w-sm p-6 text-center">
-            <h2 className="font-display text-3xl font-bold tracking-[0.18em] text-stone-100 uppercase">
+        <div className="fixed inset-0 z-40 flex items-center justify-center bg-black/72 p-3 lg:p-4">
+          <div className="industrial-panel industrial-clip max-h-[95vh] w-full max-w-sm overflow-y-auto p-4 text-center lg:p-6">
+            <h2 className="font-display text-2xl font-bold tracking-[0.18em] text-stone-100 uppercase lg:text-3xl">
               Pausado
             </h2>
-            <p className="mt-1 font-mono text-xs tracking-wider uppercase" style={{ color: hud.andarCorHex }}>
+            <p className="mt-0.5 font-mono text-[11px] tracking-wider uppercase lg:mt-1 lg:text-xs" style={{ color: hud.andarCorHex }}>
               Andar 0{hud.andarNumero} · {hud.andarNome}
             </p>
 
-            <div className="mt-5 flex flex-col gap-2.5">
+            <div className="mt-3 flex flex-col gap-2 lg:mt-5 lg:gap-2.5">
               <button
                 type="button"
                 onClick={(e) => {
@@ -1343,8 +1345,8 @@ export default function App() {
 
       {/* MODAL DE ANDAR LIMPO (TRANSICÃO DA CAMPANHA) */}
       {hud.estado === 'floor_clear' && (
-        <div className="fixed inset-0 z-40 flex items-center justify-center bg-black/78 p-4">
-          <div className="industrial-panel industrial-clip w-full max-w-md p-6 text-center sm:p-7">
+        <div className="fixed inset-0 z-40 flex items-center justify-center bg-black/78 p-3 lg:p-4">
+          <div className="industrial-panel industrial-clip max-h-[95vh] w-full max-w-md overflow-y-auto p-4 text-center lg:p-7">
             <div className="font-mono text-[10px] font-bold tracking-[0.24em] uppercase" style={{ color: hud.andarCorHex }}>
               Andar 0{hud.andarNumero} Limpo
             </div>
@@ -1412,8 +1414,8 @@ export default function App() {
 
       {/* MODAL DE VITÓRIA / DERROTA */}
       {(hud.estado === 'victory' || hud.estado === 'defeat') && (
-        <div className="fixed inset-0 z-40 flex items-center justify-center bg-black/78 p-4">
-          <div className="industrial-panel industrial-clip w-full max-w-md p-6 text-center sm:p-7">
+        <div className="fixed inset-0 z-40 flex items-center justify-center bg-black/78 p-3 lg:p-4">
+          <div className="industrial-panel industrial-clip max-h-[95vh] w-full max-w-md overflow-y-auto p-4 text-center lg:p-7">
             <h2
               className={`font-display text-4xl font-bold tracking-[0.18em] uppercase ${
                 hud.estado === 'victory' ? 'text-amber-300' : 'text-red-400'
